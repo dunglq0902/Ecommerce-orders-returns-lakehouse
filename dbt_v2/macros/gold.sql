@@ -17,14 +17,51 @@ orders as (
 )
 {% endmacro %}
 
+{% macro v2_verify_gold(schema_prefix, run_key, dataset_id) %}
+    {% set dataset = v2_dataset(dataset_id) %}
+    {% set affected = v2_run_table(schema_prefix, run_key, 'affected_groups') %}
+    {% set daily = v2_table(schema_prefix, 'mart_daily_sales') %}
+    {% set product = v2_table(schema_prefix, 'mart_product_sales') %}
+    {% set audit_sql %}
+        with days as (select distinct order_created_date from {{ affected }}), daily as (
+            select mart.* from {{ daily }} mart join days on days.order_created_date = mart.order_created_date
+            where mart.dataset_id = {{ dataset }}
+        ), product as (
+            select mart.* from {{ product }} mart join days on days.order_created_date = mart.order_created_date
+            where mart.dataset_id = {{ dataset }}
+        ), totals as (
+            select order_created_date, sum(gross_sales_vnd) as gross_sales_vnd,
+                sum(refund_amount_vnd) as refund_amount_vnd, sum(net_sales_vnd) as net_sales_vnd
+            from product group by order_created_date
+        )
+        select 'reconciliation' from daily full join totals on totals.order_created_date = daily.order_created_date
+        where (daily.order_created_date is null or daily.gross_sales_vnd <> coalesce(totals.gross_sales_vnd, 0)
+            or daily.refund_amount_vnd <> coalesce(totals.refund_amount_vnd, 0)
+            or daily.net_sales_vnd <> coalesce(totals.net_sales_vnd, 0))
+        union all
+        select 'daily' from daily
+        where net_sales_vnd <> gross_sales_vnd - refund_amount_vnd or net_sales_vnd < 0 or refund_amount_vnd < 0
+            or completed_order_count + cancelled_order_count > created_order_count or returned_order_count > completed_order_count
+        union all
+        select 'product' from product
+        where net_sales_vnd <> gross_sales_vnd - refund_amount_vnd or net_sales_vnd < 0 or refund_amount_vnd < 0
+            or returned_order_count > completed_order_count or returned_quantity > sold_quantity
+        limit 1
+    {% endset %}
+    {% set audit = run_query(audit_sql) %}
+    {% if execute and audit.rows | length %}
+        {{ exceptions.raise_compiler_error('V2 affected Gold quality failure: ' ~ audit.rows[0][0]) }}
+    {% endif %}
+{% endmacro %}
+
 {% macro v2_gold_group_select(silver, dataset, affected_orders) %}
 with {{ v2_gold_entities(silver, dataset) }}
 select distinct orders.order_created_date, cast(null as varchar) as product_id
-from orders join {{ affected_orders }} affected using (order_id)
+from orders join {{ affected_orders }} affected on affected.order_id = orders.order_id
 union
 select distinct orders.order_created_date, items.product_id
-from orders join {{ affected_orders }} affected using (order_id)
-join items using (order_id)
+from orders join {{ affected_orders }} affected on affected.order_id = orders.order_id
+join items on items.order_id = orders.order_id
 {% endmacro %}
 
 {% macro v2_prepare_gold(schema_prefix, run_key, dataset_id) %}
@@ -68,12 +105,13 @@ join items using (order_id)
 {% macro v2_gold_finance(silver, dataset, groups) %}
 {{ v2_gold_entities(silver, dataset) }}, active_orders as (
     select orders.* from orders
-    join (select distinct order_created_date from {{ groups }}) affected using (order_created_date)
+    join (select distinct order_created_date from {{ groups }}) affected
+      on affected.order_created_date = orders.order_created_date
     where not deleted
 ), completed_lines as (
     select active_orders.order_created_date, items.order_id, items.order_item_id, items.product_id,
         items.quantity, items.line_amount_vnd
-    from items join active_orders using (order_id)
+    from items join active_orders on active_orders.order_id = items.order_id
     where active_orders.status = 'completed' and not items.deleted
 ), refunded as (
     select line.order_item_id,
@@ -88,7 +126,7 @@ join items using (order_id)
 ), finance as (
     select line.*, coalesce(refunded.return_quantity, cast(0 as bigint)) as returned_quantity,
         coalesce(refunded.refund_amount_vnd, cast(0 as bigint)) as refund_amount_vnd
-    from completed_lines line left join refunded using (order_item_id)
+    from completed_lines line left join refunded on refunded.order_item_id = line.order_item_id
 )
 {% endmacro %}
 
@@ -104,7 +142,8 @@ join items using (order_id)
                 {% for col in columns %} results.{{ col }}{{ ',' if not loop.last }} {% endfor %}
             from (select distinct {{ select_keys }} from {{ groups }}
                   where product_id is {{ 'not ' if is_product }}null) keys
-            left join results using ({{ select_keys }})
+            left join results on results.order_created_date = keys.order_created_date
+                {% if is_product %} and results.product_id = keys.product_id {% endif %}
         ) source on target.dataset_id = source.dataset_id and target.order_created_date = source.order_created_date
             {% if is_product %} and target.product_id = source.product_id {% endif %}
         when matched and source.erase_row then delete
@@ -168,7 +207,7 @@ join items using (order_id)
             coalesce(totals.gross_sales_vnd - totals.refund_amount_vnd, 0) as net_sales_vnd,
             cast(counts.cancelled_order_count as double) / nullif(counts.created_order_count, 0) as cancelled_order_rate,
             cast(coalesce(totals.returned_order_count, 0) as double) / nullif(counts.completed_order_count, 0) as returned_order_rate
-        from order_counts counts left join totals using (order_created_date)
+        from order_counts counts left join totals on totals.order_created_date = counts.order_created_date
     {% endset %}
     {% set product_rows %}
         with {{ v2_gold_finance(silver, dataset, after_groups) }}
