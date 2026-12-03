@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from psycopg import connect
@@ -15,8 +16,64 @@ from psycopg.rows import dict_row
 
 from shoplake.config import load_config
 from shoplake.errors import LakehouseError
-from shoplake.object_store import ObjectStore
-from shoplake.v2_reports import current_gold_snapshots, export_v2, v2_identity
+from shoplake.object_store import ObjectStore, s3_location
+from shoplake.v2_reports import MARTS, current_gold_snapshots, export_v2, trino_connection, v2_identity, v2_mart
+
+
+MAX_BATCH_BYTES = 32 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
+
+
+def _landing_batches(store, database, dataset, location, directory, limit):
+    bucket, prefix = s3_location(location)
+    prefix = prefix.rstrip("/") + "/"
+    known = {row["batch_id"]: row["checksum"] for row in database.execute(
+        "SELECT batch_id, checksum FROM shoplake_v2.source_batches WHERE dataset_id = %s", (dataset,),
+    )}
+    found = []
+    for page in store.client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix, Delimiter="/"):
+        for item in page.get("Contents", []):
+            key = item["Key"]
+            leaf = key.removeprefix(prefix)
+            if not leaf.endswith(".manifest.json"):
+                continue
+            manifest_bytes = store.bounded_get(bucket, key, MAX_MANIFEST_BYTES)
+            manifest = json.loads(manifest_bytes)
+            batch = manifest.get("batch_id", "")
+            file = manifest.get("file_name", "")
+            if (manifest.get("schema_version") != 2 or manifest.get("dataset_id") != dataset
+                    or leaf != f"{batch}.manifest.json" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.jsonl", file)):
+                raise LakehouseError(f"Invalid V2 manifest identity at {key}")
+            if batch in known:
+                if known[batch] != manifest.get("checksum"):
+                    raise LakehouseError(f"V2 landing checksum changed for batch {batch}")
+                continue
+            batch_dir = directory / str(len(found))
+            batch_dir.mkdir()
+            (batch_dir / file).write_bytes(store.bounded_get(bucket, prefix + file, MAX_BATCH_BYTES))
+            manifest_path = batch_dir / "batch.manifest.json"
+            manifest_path.write_bytes(manifest_bytes)
+            found.append(manifest_path)
+            if len(found) == limit:
+                return found
+    return found
+
+
+def _ingest_landing(config, database, dataset, location, jar, limit):
+    store = ObjectStore(config)
+    env = {**os.environ, "CATALOG_URI": str(config.catalog_uri), "CATALOG_WAREHOUSE": config.catalog_warehouse,
+           "WAREHOUSE_ID": str(config.warehouse_id), "S3_ENDPOINT_URL": str(config.s3_endpoint_url),
+           "S3_REGION": config.s3_region, "S3_ACCESS_KEY_ID": config.s3_access_key_id.get_secret_value(),
+           "S3_SECRET_ACCESS_KEY": config.s3_secret_access_key.get_secret_value(), "S3_RAW_BUCKET": config.s3_raw_bucket,
+           "OPS_POSTGRES_DSN": config.ops_postgres_dsn.get_secret_value(),
+           "CATALOG_TOKEN": config.catalog_token.get_secret_value() if config.catalog_token else ""}
+    with TemporaryDirectory(prefix="shoplake-v2-") as temporary:
+        manifests = _landing_batches(store, database, dataset, location, Path(temporary), limit)
+        if manifests:
+            cmd = ["java", "-jar", str(jar), "ingest-v2", "--namespace", f"{config.schema_prefix}_bronze"]
+            for manifest in manifests:
+                cmd.extend(("--manifest", str(manifest)))
+            subprocess.run(cmd, env=env, check=True)
 
 
 def migrate(database, directory):
@@ -98,6 +155,8 @@ def _transform(config, database, dataset_id, run_key, project, dbt):
         WHERE dataset_id = %s AND run_key = %s""", (dataset_id, run_key)).fetchone()
     if previous is None:
         if not dataset["snapshot_ready"]:
+            if dataset["received_snapshot_rows"] != dataset["snapshot_row_count"]:
+                return {"stage": "AWAITING_SNAPSHOT", "received_rows": dataset["received_snapshot_rows"]}
             database.execute("SELECT shoplake_v2.mark_snapshot_ready(%s)", (dataset_id,))
         database.execute("SELECT shoplake_v2.advance_contiguous(%s)", (dataset_id,))
     snapshot = previous["bronze_snapshot_id"] if previous else dataset["last_bronze_snapshot_id"]
@@ -133,6 +192,43 @@ def _transform(config, database, dataset_id, run_key, project, dbt):
     return {"stage": "PUBLISHED", "run_key": run_key, "source_checkpoint": run["w_end"]}
 
 
+def _maintenance(config, database, dataset_id, compact):
+    dataset = database.execute("""SELECT * FROM shoplake_v2.datasets
+        WHERE dataset_id = %s AND warehouse_key = %s""", (dataset_id, str(config.warehouse_id))).fetchone()
+    if dataset is None:
+        raise LakehouseError("No V2 dataset in the configured warehouse")
+    publication = database.execute("""SELECT extract(epoch FROM clock_timestamp() - published_at)::bigint AS age_seconds
+        FROM shoplake_v2.latest_publications WHERE dataset_id = %s""", (dataset_id,)).fetchone()
+    unknown = database.execute("""SELECT count(*) AS count FROM shoplake_v2.commit_groups
+        WHERE dataset_id = %s AND status IN ('COMMITTING', 'COMMIT_UNKNOWN')""", (dataset_id,)).fetchone()["count"]
+
+    if compact:
+        warehouse = dataset["warehouse_key"]
+        owner = _claim_writer(database, warehouse)
+        in_flight = database.execute("""SELECT EXISTS (SELECT 1 FROM shoplake_v2.pipeline_runs
+            WHERE warehouse_key = %s AND stage <> 'PUBLISHED') AS pending""", (warehouse,)).fetchone()["pending"]
+        if in_flight or unknown or publication is None:
+            _release_writer(database, warehouse, owner)
+            raise LakehouseError("Compaction requires a verified publication and no unfinished run or commit")
+        with trino_connection(config) as trino:
+            cursor = trino.cursor()
+            for table in MARTS.values():
+                cursor.execute(f"ALTER TABLE {v2_mart(config, table)} EXECUTE optimize(file_size_threshold => '128MB')")
+                cursor.fetchall()
+        _release_writer(database, warehouse, owner)
+
+    return {
+        "max_received_position": dataset["max_received_position"],
+        "contiguous_position": dataset["contiguous_position"],
+        "applied_checkpoint": dataset["applied_checkpoint"],
+        "published_checkpoint": dataset["published_checkpoint"],
+        "unresolved_commits": unknown,
+        "publication_age_seconds": publication["age_seconds"] if publication else None,
+        "snapshot_rows_received": dataset["received_snapshot_rows"],
+        "snapshot_rows_expected": dataset["snapshot_row_count"],
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", default=os.environ.get("SHOPLAKE_ENV_FILE"))
@@ -145,10 +241,19 @@ def main(argv=None):
     init.add_argument("--high-watermark", type=int, required=True)
     init.add_argument("--snapshot-rows", type=int, required=True)
     transform = commands.add_parser("transform")
-    transform.add_argument("--dataset", required=True)
-    transform.add_argument("--run-key", required=True)
-    transform.add_argument("--project", type=Path, default=Path("dbt_v2"))
-    transform.add_argument("--dbt", default="dbt")
+    cycle = commands.add_parser("cycle")
+    for command in (transform, cycle):
+        command.add_argument("--dataset", required=True)
+        command.add_argument("--run-key", required=True)
+        command.add_argument("--project", type=Path, default=Path("dbt_v2"))
+        command.add_argument("--dbt", default="dbt")
+    cycle.add_argument("--landing-prefix", required=True)
+    cycle.add_argument("--jar", type=Path, default=Path("/app/v2.jar"))
+    cycle.add_argument("--batch-limit", type=int, default=2, choices=range(1, 5))
+    maintenance = commands.add_parser("maintenance")
+    maintenance.add_argument("--dataset", required=True)
+    maintenance.add_argument("--compact", action="store_true")
+    maintenance.add_argument("--metrics", action="store_true")
     clear = commands.add_parser("clear-stopped-writer", help="Release ownership after the old job and all its queries have terminated")
     clear.add_argument("--owner-token", type=UUID, required=True)
     args = parser.parse_args(argv)
@@ -165,9 +270,26 @@ def main(argv=None):
             v2_identity(config.schema_prefix, args.dataset)
             if args.command == "init-dataset":
                 initialize_dataset(database, warehouse, args.dataset, args.snapshot_id, args.high_watermark, args.snapshot_rows)
+            elif args.command == "maintenance":
+                result = _maintenance(config, database, args.dataset, args.compact)
+                if args.metrics:
+                    for name, value in result.items():
+                        if value is not None:
+                            print(f'shoplake_v2_{name}{{dataset="{args.dataset}"}} {value}')
+                else:
+                    print(json.dumps(result))
             else:
                 if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", args.run_key):
                     raise LakehouseError("Invalid V2 run key")
+                if args.command == "cycle":
+                    in_flight = database.execute("""SELECT run_key, dataset_id, schema_prefix FROM shoplake_v2.pipeline_runs
+                        WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone()
+                    if in_flight is None:
+                        _ingest_landing(config, database, args.dataset, args.landing_prefix, args.jar, args.batch_limit)
+                    elif in_flight["dataset_id"] == args.dataset and in_flight["schema_prefix"] == config.schema_prefix:
+                        args.run_key = in_flight["run_key"]
+                    else:
+                        raise LakehouseError("Another dataset has an unfinished run in the V2 warehouse")
                 owner = _claim_writer(database, warehouse)
                 print(json.dumps({"warehouse": warehouse, "owner_token": str(owner)}), flush=True)
                 result = _transform(config, database, args.dataset, args.run_key, args.project, args.dbt)

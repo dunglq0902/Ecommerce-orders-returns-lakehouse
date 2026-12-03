@@ -67,6 +67,8 @@ def test_received_days_and_late_refund():
 
 def test_all_contract_valid_edge_fixtures():
     for manifest in FIXTURES.rglob("*.manifest.json"):
+        if manifest.is_relative_to(FIXTURES / "v2"):
+            continue  # The V2 contracts have their own fixture suite.
         if manifest.parent.name == "invalid_status":
             with pytest.raises(BatchValidationError, match="status"):
                 validate_batch(manifest)

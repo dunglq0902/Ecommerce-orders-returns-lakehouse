@@ -6,6 +6,7 @@ CREATE TABLE shoplake_v2.datasets (
     snapshot_id text NOT NULL CHECK (snapshot_id <> ''),
     snapshot_high_watermark bigint NOT NULL CHECK (snapshot_high_watermark >= 0),
     snapshot_row_count bigint NOT NULL CHECK (snapshot_row_count > 0),
+    received_snapshot_rows bigint NOT NULL DEFAULT 0 CHECK (received_snapshot_rows BETWEEN 0 AND snapshot_row_count),
     snapshot_ready boolean NOT NULL DEFAULT false,
     last_bronze_snapshot_id bigint CHECK (last_bronze_snapshot_id > 0),
     max_received_position bigint,
@@ -93,6 +94,7 @@ DECLARE
     dataset shoplake_v2.datasets%ROWTYPE;
     commit_group shoplake_v2.commit_groups%ROWTYPE;
     received_position bigint;
+    new_snapshot_rows bigint;
 BEGIN
     SELECT * INTO STRICT dataset FROM shoplake_v2.datasets WHERE dataset_id = p_dataset FOR UPDATE;
     SELECT * INTO STRICT commit_group FROM shoplake_v2.commit_groups
@@ -159,7 +161,7 @@ BEGIN
         RAISE EXCEPTION 'Conflicting transaction boundary in commit group %', p_group;
     END IF;
 
-    INSERT INTO shoplake_v2.event_registry (
+    WITH inserted AS (INSERT INTO shoplake_v2.event_registry (
         dataset_id, event_id, entity_type, entity_id, source_version, payload_hash,
         source_position, transaction_id, transaction_sequence, transaction_event_count,
         snapshot_sequence, commit_group_id
@@ -168,7 +170,9 @@ BEGIN
         source_position, transaction_id, transaction_sequence, transaction_event_count,
         snapshot_sequence, p_group
     FROM jsonb_populate_recordset(NULL::shoplake_v2.event_registry, p_events)
-    ON CONFLICT (dataset_id, event_id) DO NOTHING;
+    ON CONFLICT (dataset_id, event_id) DO NOTHING
+    RETURNING snapshot_sequence)
+    SELECT count(snapshot_sequence) INTO new_snapshot_rows FROM inserted;
 
     IF EXISTS (
         SELECT 1 FROM jsonb_populate_recordset(NULL::shoplake_v2.event_registry, p_events) AS event
@@ -188,7 +192,8 @@ BEGIN
     FROM jsonb_to_recordset(p_events) AS event(source_position bigint);
     UPDATE shoplake_v2.datasets
     SET max_received_position = greatest(max_received_position, received_position),
-        last_bronze_snapshot_id = p_snapshot_id
+        last_bronze_snapshot_id = p_snapshot_id,
+        received_snapshot_rows = received_snapshot_rows + new_snapshot_rows
     WHERE dataset_id = p_dataset;
 
     UPDATE shoplake_v2.commit_groups
