@@ -49,15 +49,22 @@ The command exits nonzero with the commit group ID and durable owner UUID. Inspe
 ```bash
 java -jar "$JAR" ingest-v2 --namespace v2_r4live_bronze \
   --manifest fixtures/v2/C102.manifest.json --recover-owner "$EXISTING_OWNER"
-java -jar "$JAR" ingest-v2 --namespace v2_r4live_bronze \
-  --manifest fixtures/v2/C101.manifest.json
 ```
 
-Run the following query after recovering C102 and before committing C101, then run it again after C101 commits. The verified results were 100 and 102. Recovery returned the original C102 snapshot, registered its row and released the durable claim. Replaying all three batches returned the three original snapshots and left six unique registry rows.
+Call `advance_contiguous` after recovery. It returns 100 because C102 is the second member of a transaction whose first member has yet to arrive.
 
 ```sql
 SELECT shoplake_v2.advance_contiguous('shoplake-tiny-v2');
 ```
+
+Commit C101 and run the query again. It returns 102 after observing both transaction members.
+
+```bash
+java -jar "$JAR" ingest-v2 --namespace v2_r4live_bronze \
+  --manifest fixtures/v2/C101.manifest.json
+```
+
+Recovery returned the original C102 snapshot, registered its row and released the durable claim. Replaying all three batches returned the three original snapshots and left six unique registry rows.
 
 ## Verify grouped writes and immutable Raw
 
