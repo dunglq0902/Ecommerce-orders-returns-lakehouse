@@ -7,6 +7,7 @@ CREATE TABLE shoplake_v2.datasets (
     snapshot_high_watermark bigint NOT NULL CHECK (snapshot_high_watermark >= 0),
     snapshot_row_count bigint NOT NULL CHECK (snapshot_row_count > 0),
     snapshot_ready boolean NOT NULL DEFAULT false,
+    last_bronze_snapshot_id bigint CHECK (last_bronze_snapshot_id > 0),
     max_received_position bigint,
     contiguous_position bigint,
     applied_checkpoint bigint,
@@ -186,7 +187,8 @@ BEGIN
     SELECT max(event.source_position) INTO received_position
     FROM jsonb_to_recordset(p_events) AS event(source_position bigint);
     UPDATE shoplake_v2.datasets
-    SET max_received_position = greatest(max_received_position, received_position)
+    SET max_received_position = greatest(max_received_position, received_position),
+        last_bronze_snapshot_id = p_snapshot_id
     WHERE dataset_id = p_dataset;
 
     UPDATE shoplake_v2.commit_groups

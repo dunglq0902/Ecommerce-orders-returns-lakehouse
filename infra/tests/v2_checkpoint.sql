@@ -67,4 +67,37 @@ BEGIN
 END;
 $$;
 
+DO $$
+DECLARE
+    bootstrap shoplake_v2.pipeline_runs%ROWTYPE;
+    incremental shoplake_v2.pipeline_runs%ROWTYPE;
+    manifest_hash text := repeat('c', 64);
+BEGIN
+    bootstrap := shoplake_v2.open_run('tiny', 'r1', 'v2_tiny', 6);
+    IF bootstrap.w_start IS NOT NULL OR bootstrap.w_end <> 100 THEN
+        RAISE EXCEPTION 'Bootstrap did not freeze the initial snapshot watermark';
+    END IF;
+    PERFORM shoplake_v2.complete_transform_stage('tiny', 'r1', 'PREPARED');
+    PERFORM shoplake_v2.complete_transform_stage('tiny', 'r1', 'SILVER_APPLIED');
+    PERFORM shoplake_v2.complete_transform_stage('tiny', 'r1', 'GOLD_APPLIED', 11, 12);
+    PERFORM shoplake_v2.publish_run('tiny', 'r1', 's3://reports/r1/manifest.json', manifest_hash);
+
+    incremental := shoplake_v2.open_run('tiny', 'r2', 'v2_tiny', 6);
+    IF incremental.w_start <> 100 OR incremental.w_end <> 104 THEN
+        RAISE EXCEPTION 'Incremental run did not freeze the available CDC window';
+    END IF;
+    PERFORM shoplake_v2.complete_transform_stage('tiny', 'r2', 'PREPARED');
+    PERFORM shoplake_v2.complete_transform_stage('tiny', 'r2', 'SILVER_APPLIED');
+    PERFORM shoplake_v2.complete_transform_stage('tiny', 'r2', 'GOLD_APPLIED', 21, 22);
+    IF (SELECT source_checkpoint FROM shoplake_v2.latest_publications WHERE dataset_id = 'tiny') <> 100 THEN
+        RAISE EXCEPTION 'Applying Gold advanced the publication pointer';
+    END IF;
+    PERFORM shoplake_v2.publish_run('tiny', 'r2', 's3://reports/r2/manifest.json', manifest_hash);
+    PERFORM shoplake_v2.publish_run('tiny', 'r1', 's3://reports/r1/manifest.json', manifest_hash);
+    IF (SELECT source_checkpoint FROM shoplake_v2.latest_publications WHERE dataset_id = 'tiny') <> 104 THEN
+        RAISE EXCEPTION 'Retry rolled back the publication pointer';
+    END IF;
+END;
+$$;
+
 ROLLBACK;

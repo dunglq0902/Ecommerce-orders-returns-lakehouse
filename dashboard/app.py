@@ -17,7 +17,9 @@ st.caption("Báo cáo đơn hàng và hoàn trả đã được kiểm tra, côn
 @st.cache_resource(ttl=60, max_entries=1)
 def read_report():
     config = load_config(env_file=os.environ.get("SHOPLAKE_ENV_FILE"))
-    # The reader has no SQL connection and no ownership mutation.
+    if dataset_id := os.environ.get("SHOPLAKE_V2_DATASET_ID"):
+        from shoplake.v2_reports import read_v2_report
+        return read_v2_report(config, ObjectStore(config), dataset_id, os.environ["SHOPLAKE_V2_READ_DSN"])
     return Reports(config, ObjectStore(config), None).latest()
 
 
