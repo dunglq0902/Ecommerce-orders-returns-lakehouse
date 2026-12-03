@@ -39,10 +39,14 @@ def _landing_batches(store, database, dataset, location, directory, limit):
                 continue
             manifest_bytes = store.bounded_get(bucket, key, MAX_MANIFEST_BYTES)
             manifest = json.loads(manifest_bytes)
+            if not isinstance(manifest, dict):
+                raise LakehouseError(f"Invalid V2 manifest at {key}")
             batch = manifest.get("batch_id", "")
             file = manifest.get("file_name", "")
             if (manifest.get("schema_version") != 2 or manifest.get("dataset_id") != dataset
-                    or leaf != f"{batch}.manifest.json" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.jsonl", file)):
+                    or not isinstance(batch, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", batch)
+                    or leaf != f"{batch}.manifest.json" or not isinstance(file, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.jsonl", file)):
                 raise LakehouseError(f"Invalid V2 manifest identity at {key}")
             if batch in known:
                 if known[batch] != manifest.get("checksum"):

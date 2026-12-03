@@ -63,6 +63,7 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: java/**/pom.xml
       - run: ./java/mvnw -f java/pom.xml --batch-mode verify
       - run: python -m pip install ".[dev]" jsonschema==4.26.0
       - run: python -m pytest -q contracts/test_contract_fixtures.py
