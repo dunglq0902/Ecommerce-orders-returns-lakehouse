@@ -1,0 +1,59 @@
+[
+  {
+    "name": "v1-offset-escaping-unicode",
+    "event": {
+      "entity_id": "P1",
+      "entity_type": "product",
+      "event_id": "product-P1-v1",
+      "occurred_at": "2026-08-31T07:00:00.1234+07:00",
+      "payload": {
+        "category": "A",
+        "created_at": "2026-08-31T00:00:00.000000Z",
+        "deleted_at": null,
+        "list_price_vnd": 100000,
+        "product_id": "P1",
+        "product_name": "Đường A / \"P1\" \\ \n \u0001 😀",
+        "source_system": "synthetic_shop",
+        "updated_at": "2026-08-31T00:00:00.000000Z"
+      },
+      "schema_version": 1,
+      "source_version": 1
+    },
+    "payload_json": "{\"category\":\"A\",\"created_at\":\"2026-08-31T00:00:00.000000Z\",\"deleted_at\":null,\"list_price_vnd\":100000,\"product_id\":\"P1\",\"product_name\":\"Đường A / \\\"P1\\\" \\\\ \\n \\u0001 😀\",\"source_system\":\"synthetic_shop\",\"updated_at\":\"2026-08-31T00:00:00.000000Z\"}",
+    "content_json": "{\"entity_id\":\"P1\",\"entity_type\":\"product\",\"occurred_at\":\"2026-08-31T00:00:00.123400Z\",\"payload\":{\"category\":\"A\",\"created_at\":\"2026-08-31T00:00:00.000000Z\",\"deleted_at\":null,\"list_price_vnd\":100000,\"product_id\":\"P1\",\"product_name\":\"Đường A / \\\"P1\\\" \\\\ \\n \\u0001 😀\",\"source_system\":\"synthetic_shop\",\"updated_at\":\"2026-08-31T00:00:00.000000Z\"},\"schema_version\":1,\"source_version\":1}",
+    "sha256": "8d116a5ad4796c8013bf41d8fddedf3def2e777379f6362fe3a03873467a09ce"
+  },
+  {
+    "name": "v2-snapshot-customer",
+    "event": {
+      "dataset_id": "shoplake-tiny-v2",
+      "entity_id": "C1",
+      "entity_type": "customer",
+      "event_id": "customer-C1-v1",
+      "occurred_at": "2026-09-01T02:00:00.000000Z",
+      "operation": "SNAPSHOT",
+      "payload": {
+        "address": "Đường A",
+        "created_at": "2026-09-01T02:00:00.000000Z",
+        "customer_id": "C1",
+        "deleted_at": null,
+        "email": "minh@example.test",
+        "name": "Nguyễn Minh",
+        "phone": "+84000000000",
+        "segment": "regular",
+        "source_system": "synthetic_shop",
+        "updated_at": "2026-09-01T02:00:00.000000Z"
+      },
+      "record_type": "SNAPSHOT",
+      "schema_version": 2,
+      "snapshot_id": "H100",
+      "snapshot_sequence": 1,
+      "source_position": null,
+      "source_system": "synthetic_shop",
+      "source_version": 1
+    },
+    "payload_json": "{\"address\":\"Đường A\",\"created_at\":\"2026-09-01T02:00:00.000000Z\",\"customer_id\":\"C1\",\"deleted_at\":null,\"email\":\"minh@example.test\",\"name\":\"Nguyễn Minh\",\"phone\":\"+84000000000\",\"segment\":\"regular\",\"source_system\":\"synthetic_shop\",\"updated_at\":\"2026-09-01T02:00:00.000000Z\"}",
+    "content_json": "{\"dataset_id\":\"shoplake-tiny-v2\",\"entity_id\":\"C1\",\"entity_type\":\"customer\",\"occurred_at\":\"2026-09-01T02:00:00.000000Z\",\"operation\":\"SNAPSHOT\",\"payload\":{\"address\":\"Đường A\",\"created_at\":\"2026-09-01T02:00:00.000000Z\",\"customer_id\":\"C1\",\"deleted_at\":null,\"email\":\"minh@example.test\",\"name\":\"Nguyễn Minh\",\"phone\":\"+84000000000\",\"segment\":\"regular\",\"source_system\":\"synthetic_shop\",\"updated_at\":\"2026-09-01T02:00:00.000000Z\"},\"record_type\":\"SNAPSHOT\",\"schema_version\":2,\"source_system\":\"synthetic_shop\",\"source_version\":1}",
+    "sha256": "24dc07dd6cfe64fb66ab28c6a2be79d9b46aabe3bc4b8dad3ac50f8851e727d9"
+  }
+]

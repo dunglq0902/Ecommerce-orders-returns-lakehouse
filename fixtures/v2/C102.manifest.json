@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "dataset_id": "shoplake-tiny-v2",
+  "source_system": "synthetic_shop",
+  "batch_id": "C102",
+  "file_name": "C102.jsonl",
+  "checksum": "45d1e0cd56b9afae4a00f002f608fe63a0e60bb2b45dbdbc4c98ac69331fb20c",
+  "row_count": 1,
+  "received_at": "2026-09-02T03:01:00.000000Z",
+  "record_type": "CDC",
+  "first_source_position": 102,
+  "last_source_position": 102
+}

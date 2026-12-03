@@ -1,0 +1,156 @@
+{
+  "type": "struct",
+  "schema-id": 0,
+  "fields": [
+    {
+      "id": 1,
+      "name": "batch_id",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 2,
+      "name": "source_row",
+      "required": true,
+      "type": "long"
+    },
+    {
+      "id": 3,
+      "name": "source_uri",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 4,
+      "name": "event_id",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 5,
+      "name": "entity_type",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 6,
+      "name": "entity_id",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 7,
+      "name": "source_version",
+      "required": true,
+      "type": "long"
+    },
+    {
+      "id": 8,
+      "name": "schema_version",
+      "required": true,
+      "type": "int"
+    },
+    {
+      "id": 9,
+      "name": "payload_json",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 10,
+      "name": "payload_hash",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 11,
+      "name": "occurred_at",
+      "required": true,
+      "type": "timestamptz"
+    },
+    {
+      "id": 12,
+      "name": "received_at",
+      "required": true,
+      "type": "timestamptz"
+    },
+    {
+      "id": 13,
+      "name": "ingested_at",
+      "required": true,
+      "type": "timestamptz"
+    },
+    {
+      "id": 14,
+      "name": "source_system",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 15,
+      "name": "batch_checksum",
+      "required": true,
+      "type": "string"
+    },
+    {
+      "id": 16,
+      "name": "dataset_id",
+      "required": false,
+      "type": "string"
+    },
+    {
+      "id": 17,
+      "name": "source_position",
+      "required": false,
+      "type": "long"
+    },
+    {
+      "id": 18,
+      "name": "transaction_id",
+      "required": false,
+      "type": "string"
+    },
+    {
+      "id": 19,
+      "name": "transaction_sequence",
+      "required": false,
+      "type": "int"
+    },
+    {
+      "id": 20,
+      "name": "transaction_event_count",
+      "required": false,
+      "type": "int"
+    },
+    {
+      "id": 21,
+      "name": "operation",
+      "required": false,
+      "type": "string"
+    },
+    {
+      "id": 22,
+      "name": "record_type",
+      "required": false,
+      "type": "string"
+    },
+    {
+      "id": 23,
+      "name": "commit_group_id",
+      "required": false,
+      "type": "string"
+    },
+    {
+      "id": 24,
+      "name": "snapshot_id",
+      "required": false,
+      "type": "string"
+    },
+    {
+      "id": 25,
+      "name": "snapshot_sequence",
+      "required": false,
+      "type": "long"
+    }
+  ]
+}

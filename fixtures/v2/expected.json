@@ -1,0 +1,38 @@
+{
+  "dataset_id": "shoplake-tiny-v2",
+  "snapshot_id": "H100",
+  "snapshot_high_watermark": 100,
+  "delivery_steps": [
+    {
+      "batch_id": "S01",
+      "max_received_position": null,
+      "contiguous_position": 100,
+      "published_checkpoint": 100,
+      "gross_sales_vnd": 250000,
+      "refund_amount_vnd": 0,
+      "net_sales_vnd": 250000
+    },
+    {
+      "batch_id": "C102",
+      "max_received_position": 102,
+      "contiguous_position": 100,
+      "published_checkpoint": 100,
+      "gross_sales_vnd": 250000,
+      "refund_amount_vnd": 0,
+      "net_sales_vnd": 250000
+    },
+    {
+      "batch_id": "C101",
+      "max_received_position": 102,
+      "contiguous_position": 102,
+      "published_checkpoint": 102,
+      "gross_sales_vnd": 250000,
+      "refund_amount_vnd": 100000,
+      "net_sales_vnd": 150000
+    }
+  ],
+  "affected_group": {
+    "order_created_date": "2026-09-01",
+    "product_id": "P1"
+  }
+}

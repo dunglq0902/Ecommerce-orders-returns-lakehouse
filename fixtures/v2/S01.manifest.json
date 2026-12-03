@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "dataset_id": "shoplake-tiny-v2",
+  "source_system": "synthetic_shop",
+  "batch_id": "S01",
+  "file_name": "S01.jsonl",
+  "checksum": "512d3e000fdcefb68d62cf3277b0fee7b5ac1323fe39f0ec9adfde44617ecc4e",
+  "row_count": 4,
+  "received_at": "2026-09-01T02:00:00.000000Z",
+  "record_type": "SNAPSHOT",
+  "snapshot_id": "H100",
+  "snapshot_high_watermark": 100,
+  "snapshot_row_count": 4,
+  "first_snapshot_sequence": 1,
+  "last_snapshot_sequence": 4
+}

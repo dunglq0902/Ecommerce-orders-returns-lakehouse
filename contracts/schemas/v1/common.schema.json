@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shoplake.example/contracts/schemas/v1/common.schema.json",
+  "$defs": {
+    "nonEmpty": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "positiveLong": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "positiveInt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "sourceSystem": {
+      "const": "synthetic_shop"
+    },
+    "batchId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    },
+    "checksum": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rowCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 25000
+    },
+    "fileName": {
+      "type": "string",
+      "pattern": "^(?!/|[A-Za-z]:)(?!.*(?:\\\\|\\u0000|://|(?:^|/)\\.\\.(?:/|$))).+\\.jsonl$"
+    },
+    "timestamp": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
