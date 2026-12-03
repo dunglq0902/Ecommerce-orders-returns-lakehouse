@@ -1,0 +1,125 @@
+name: shoplake
+
+services:
+  postgres:
+    image: postgres:16.15@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run infra/scripts/bootstrap.py prepare first}
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:?}
+      OPS_PASSWORD: ${OPS_PASSWORD:?}
+      AIRFLOW_PASSWORD: ${AIRFLOW_PASSWORD:?}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/01-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: 512m
+    restart: unless-stopped
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d
+    command: ["server", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-volume.max=64", "-master.volumeSizeLimitMB=128", "-s3", "-s3.port=8333", "-s3.port.iceberg=0", "-s3.port.lance=0", "-s3.config=/etc/seaweedfs/s3.json"]
+    ports: ["127.0.0.1:8333:8333"]
+    volumes:
+      - seaweed-data:/data
+      - ./.runtime/s3.json:/etc/seaweedfs/s3.json:ro
+      - ./seaweedfs/filer.toml:/etc/seaweedfs/filer.toml:ro
+    mem_limit: 768m
+    restart: unless-stopped
+
+  migrate:
+    image: quay.io/lakekeeper/catalog:v0.14.1@sha256:7c5d6b178a1b5ae230bd7d3e7a09da4704ce58fafc66a8b90c3b6edb69ba9817
+    command: ["migrate"]
+    environment: &lakekeeper-environment
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://shoplake_catalog:${CATALOG_PASSWORD}@postgres:5432/catalog
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://shoplake_catalog:${CATALOG_PASSWORD}@postgres:5432/catalog
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY:?}
+      LAKEKEEPER__AUTHZ_BACKEND: allowall
+      RUST_LOG: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    restart: "no"
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:v0.14.1@sha256:7c5d6b178a1b5ae230bd7d3e7a09da4704ce58fafc66a8b90c3b6edb69ba9817
+    command: ["serve"]
+    environment: *lakekeeper-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports: ["127.0.0.1:8181:8181"]
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: 384m
+    restart: unless-stopped
+
+  trino:
+    image: trinodb/trino:484@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - ./trino/config.properties:/etc/trino/config.properties:ro
+      - ./trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./trino/node.properties:/etc/trino/node.properties:ro
+      - ./trino/healthcheck.sh:/etc/trino/healthcheck.sh:ro
+      - ./.runtime/lakehouse.properties:/etc/trino/catalog/lakehouse.properties:ro
+    depends_on:
+      lakekeeper:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "sh", "/etc/trino/healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    mem_limit: 2304m
+    restart: unless-stopped
+
+  ingestion:
+    profiles: ["tools"]
+    image: shoplake-ingestion:0.2.0
+    build:
+      context: ..
+      dockerfile: infra/docker/ingestion.Dockerfile
+    env_file: ./.runtime/container.env
+    volumes:
+      - ../data:/app/data
+      - ../fixtures:/app/fixtures:ro
+    mem_limit: 768m
+
+  dbt:
+    profiles: ["tools"]
+    image: shoplake-dbt:0.2.0
+    build:
+      context: ..
+      dockerfile: infra/docker/dbt.Dockerfile
+    env_file: ./.runtime/container.env
+    environment:
+      DBT_EXECUTABLE: /opt/dbt/bin/dbt
+    volumes:
+      - ../data:/app/data
+      - ../fixtures:/app/fixtures:ro
+    mem_limit: 1024m
+
+  dashboard:
+    profiles: ["dashboard"]
+    image: shoplake-dashboard:0.2.0
+    build:
+      context: ..
+      dockerfile: infra/docker/dashboard.Dockerfile
+    env_file: ./.runtime/container.env
+    ports: ["127.0.0.1:8501:8501"]
+    mem_limit: 512m
+
+volumes:
+  postgres-data:
+  seaweed-data:

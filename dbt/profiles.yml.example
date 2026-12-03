@@ -1,0 +1,33 @@
+shoplake:
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+  outputs:
+    dev:
+      type: trino
+      method: none
+      user: "{{ env_var('TRINO_USER', 'shoplake') }}"
+      host: "{{ env_var('TRINO_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('TRINO_PORT', '8080') | int }}"
+      database: "{{ env_var('TRINO_CATALOG', 'lakehouse') }}"
+      schema: "{{ env_var('SCHEMA_PREFIX', 'dev') }}"
+      http_scheme: "{{ env_var('TRINO_HTTP_SCHEME', 'http') }}"
+      threads: 1
+      timezone: UTC
+      retries: 1
+      session_properties:
+        query_max_run_time: 20m
+    prod:
+      type: trino
+      method: ldap
+      user: "{{ env_var('TRINO_USER', 'shoplake') }}"
+      password: "{{ env_var('TRINO_PASSWORD', '') }}"
+      host: "{{ env_var('TRINO_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('TRINO_PORT', '8443') | int }}"
+      database: "{{ env_var('TRINO_CATALOG', 'lakehouse') }}"
+      schema: "{{ env_var('SCHEMA_PREFIX', 'prod') }}"
+      http_scheme: https
+      cert: true
+      threads: 1
+      timezone: UTC
+      retries: 1
+      session_properties:
+        query_max_run_time: 30m

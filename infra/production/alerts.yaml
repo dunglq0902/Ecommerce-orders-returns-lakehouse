@@ -1,0 +1,15 @@
+groups:
+  - name: shoplake
+    rules:
+      - alert: ShoplakeUnhealthy
+        expr: shoplake_healthy == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Shoplake dependency, freshness or writer check failed"
+          description: "Inspect shoplake_check and K3D_LAB.md; retain RUNNING ownership until recovery."
+      - alert: ShoplakeMonitoringMissing
+        expr: up{job="shoplake"} == 0 or absent(up{job="shoplake"})
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Shoplake monitoring is unavailable"}

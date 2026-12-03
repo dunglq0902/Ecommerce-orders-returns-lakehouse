@@ -1,0 +1,270 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: shoplake-task
+  namespace: shoplake
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: shoplake-airflow
+  namespace: shoplake
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shoplake-pod-operator
+  namespace: shoplake
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "pods/exec", "events"]
+    verbs: ["create", "get", "list", "watch", "delete", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shoplake-pod-operator
+  namespace: shoplake
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: shoplake-pod-operator
+subjects:
+  - kind: ServiceAccount
+    name: shoplake-airflow
+    namespace: shoplake
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: shoplake
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 3Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: seaweed-data
+  namespace: shoplake
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: airflow-logs
+  namespace: shoplake
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: shoplake
+spec:
+  selector: {app: postgres}
+  ports:
+    - {name: postgres, port: 5432, targetPort: 5432}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: shoplake
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:16.15@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
+          env:
+            - {name: POSTGRES_USER, value: postgres}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          envFrom:
+            - secretRef: {name: platform-secrets}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          readinessProbe:
+            exec: {command: ["pg_isready", "-U", "postgres"]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: ["pg_isready", "-U", "postgres"]}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: postgres-data}
+        - name: init
+          configMap: {name: postgres-init}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs
+  namespace: shoplake
+spec:
+  selector: {app: seaweedfs}
+  ports:
+    - {name: s3, port: 8333, targetPort: 8333}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: seaweedfs
+  namespace: shoplake
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: seaweedfs}
+  template:
+    metadata:
+      labels: {app: seaweedfs}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d
+          args: ["server", "-dir=/data", "-ip=127.0.0.1", "-ip.bind=0.0.0.0", "-volume.max=64", "-master.volumeSizeLimitMB=128", "-s3", "-s3.port=8333", "-s3.port.iceberg=0", "-s3.port.lance=0", "-s3.config=/etc/seaweedfs/s3.json"]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "2", memory: 768Mi}
+          readinessProbe:
+            tcpSocket: {port: 8333}
+            initialDelaySeconds: 10
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: config, mountPath: /etc/seaweedfs}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: seaweed-data}
+        - name: config
+          projected:
+            sources:
+              - secret: {name: seaweed-config}
+              - configMap: {name: seaweed-filer}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lakekeeper
+  namespace: shoplake
+spec:
+  selector: {app: lakekeeper}
+  ports:
+    - {name: http, port: 8181, targetPort: 8181}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lakekeeper
+  namespace: shoplake
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: lakekeeper}
+  template:
+    metadata:
+      labels: {app: lakekeeper}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: migrate
+          image: quay.io/lakekeeper/catalog:v0.14.1@sha256:7c5d6b178a1b5ae230bd7d3e7a09da4704ce58fafc66a8b90c3b6edb69ba9817
+          args: ["migrate"]
+          envFrom:
+            - secretRef: {name: lakekeeper-secrets}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 256Mi}
+      containers:
+        - name: lakekeeper
+          image: quay.io/lakekeeper/catalog:v0.14.1@sha256:7c5d6b178a1b5ae230bd7d3e7a09da4704ce58fafc66a8b90c3b6edb69ba9817
+          args: ["serve"]
+          envFrom:
+            - secretRef: {name: lakekeeper-secrets}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 384Mi}
+          readinessProbe:
+            exec: {command: ["/home/nonroot/lakekeeper", "healthcheck"]}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trino
+  namespace: shoplake
+spec:
+  selector: {app: trino}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trino
+  namespace: shoplake
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: trino}
+  template:
+    metadata:
+      labels: {app: trino}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: trino
+          image: trinodb/trino:484@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
+          resources:
+            requests: {cpu: 500m, memory: 1536Mi}
+            limits: {cpu: "2", memory: 2304Mi}
+          readinessProbe:
+            exec: {command: ["sh", "/etc/trino/healthcheck.sh"]}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          startupProbe:
+            exec: {command: ["sh", "/etc/trino/healthcheck.sh"]}
+            periodSeconds: 10
+            failureThreshold: 30
+          volumeMounts:
+            - {name: config, mountPath: /etc/trino}
+            - {name: catalog, mountPath: /etc/trino/catalog}
+            - {name: data, mountPath: /data/trino}
+      volumes:
+        - name: config
+          configMap: {name: trino-config}
+        - name: catalog
+          secret: {secretName: trino-catalog}
+        - name: data
+          emptyDir: {}

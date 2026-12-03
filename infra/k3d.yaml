@@ -1,0 +1,24 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: shoplake
+servers: 1
+agents: 2
+image: rancher/k3s:v1.35.8-k3s1
+kubeAPI:
+  host: "127.0.0.1"
+  hostIP: "127.0.0.1"
+  hostPort: "6550"
+options:
+  k3d:
+    disableLoadbalancer: true
+  k3s:
+    extraArgs:
+      - arg: --disable=traefik
+        nodeFilters: ["server:*"]
+    nodeLabels:
+      - label: node-role.kubernetes.io/worker=true
+        nodeFilters: ["agent:*"]
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: false

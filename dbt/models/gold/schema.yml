@@ -1,0 +1,95 @@
+version: 2
+models:
+  - name: int_order_line_finance
+    description: One completed order line after refunded returns are aggregated by line.
+    columns:
+      - name: order_item_id
+        data_tests:
+          - unique:
+              config: {tags: [gold_quality]}
+          - not_null:
+              config: {tags: [gold_quality]}
+  - name: gold_daily_sales
+    description: Full rebuild of sales for active orders grouped by Bangkok order creation date.
+    columns:
+      - name: order_created_date
+        data_tests:
+          - unique:
+              config: {tags: [gold_quality]}
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: created_order_count
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: completed_order_count
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: cancelled_order_count
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: returned_order_count
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: gross_sales_vnd
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: refund_amount_vnd
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: net_sales_vnd
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: returned_order_rate
+        description: Refunded distinct completed orders / completed orders; NULL for denominator zero.
+      - name: dq_score
+        description: 1.0 denotes the defined quality gates, not a statistical probability.
+  - name: gold_product_sales
+    description: Full rebuild at order_created_date/product_id grain; product counts are not additive across products.
+    columns:
+      - name: order_created_date
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: product_id
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: category
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: completed_order_count
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: returned_order_count
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: sold_quantity
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: returned_quantity
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: gross_sales_vnd
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: refund_amount_vnd
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}
+      - name: net_sales_vnd
+        data_tests:
+          - not_null:
+              config: {tags: [gold_quality]}

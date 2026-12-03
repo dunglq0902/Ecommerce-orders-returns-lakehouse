@@ -1,0 +1,83 @@
+name: Verify lakehouse
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      integration:
+        description: Build containers and run live Compose recovery and time-travel tests
+        type: boolean
+        default: false
+      scale:
+        description: Also run 10000 orders, replay and independent rebuild on Compose
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  unit-and-config:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ".[dev]" -r infra/requirements-dev.txt
+      - run: python -m pip check
+      - run: python -m pytest tests infra/tests -q
+      - run: python -m compileall -q src dags infra/scripts
+      - run: python infra/scripts/bootstrap.py prepare
+      - run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml config --quiet
+      - run: |
+          python -m venv .venv-dbt
+          .venv-dbt/bin/pip install -r dbt/requirements-test.txt
+          cp dbt/profiles.yml.example dbt/profiles.yml
+          .venv-dbt/bin/dbt parse --project-dir dbt --profiles-dir dbt
+          .venv-dbt/bin/python -m pytest tests/unit/test_dbt_project.py -q
+
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ".[dev]" -r dashboard/requirements.txt
+      - run: python -m pip check
+      - run: python -m pytest tests/unit/test_dashboard.py -q
+
+  integration:
+    if: github.event_name == 'workflow_dispatch' && (inputs.integration || inputs.scale)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ".[dev]"
+      - run: python infra/scripts/bootstrap.py prepare
+      - run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml up -d --wait postgres seaweedfs lakekeeper
+      - run: python infra/scripts/bootstrap.py initialize
+      - run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml up -d --wait trino
+      - run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml --profile tools build
+      - run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml run --rm ingestion ops init
+      - run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml run --rm --entrypoint python ingestion /app/smoke.py
+      - run: |
+          python -m venv .venv-dbt
+          .venv-dbt/bin/pip install -r dbt/requirements.txt
+          cp dbt/profiles.yml.example dbt/profiles.yml
+      - run: python -m pytest tests/integration/test_stack.py -v -s
+        env:
+          SHOPLAKE_INTEGRATION: "1"
+          SHOPLAKE_SCALE_INTEGRATION: ${{ inputs.scale && '1' || '0' }}
+          SHOPLAKE_ENV_FILE: infra/.runtime/host.env
+      - run: docker build -f infra/docker/airflow.Dockerfile -t shoplake-airflow:2.11.2 .
+      - run: |
+          docker run --rm -v "$PWD/infra/scripts/check_dags.py:/tmp/check_dags.py:ro" --entrypoint python shoplake-airflow:2.11.2 /tmp/check_dags.py
+      - if: always()
+        run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml down

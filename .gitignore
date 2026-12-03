@@ -1,0 +1,43 @@
+# Local environment files; retain reviewed examples.
+.env
+.env.*
+!.env.example
+.envrc
+
+# Python environments, build artifacts and caches.
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+/build/
+/dist/
+
+# Generated datasets and local execution evidence (TEST_PLAN T005).
+/data/
+/evidence/
+
+# dbt runtime outputs and local connection profile.
+/dbt/target/
+/dbt/logs/
+/dbt/dbt_packages/
+/dbt/profiles.yml
+
+# Local credentials and generated deployment overrides.
+/secrets/
+.streamlit/secrets.toml
+*.local.yaml
+*.local.yml
+
+# Editor/OS working files.
+.DS_Store
+Thumbs.db
+*.swp
+*.swo

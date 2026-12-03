@@ -1,0 +1,91 @@
+airflowVersion: "2.11.2"
+defaultAirflowRepository: shoplake-airflow
+defaultAirflowTag: "2.11.2"
+images:
+  airflow:
+    repository: shoplake-airflow
+    tag: "2.11.2"
+    pullPolicy: IfNotPresent
+# The chart's scheduler, webserver and DAG processor share one local-path RWO claim.
+nodeSelector:
+  kubernetes.io/hostname: k3d-shoplake-agent-0
+executor: LocalExecutor
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+statsd:
+  enabled: false
+triggerer:
+  enabled: false
+data:
+  metadataSecretName: airflow2-metadata
+fernetKeySecretName: airflow2-keys
+webserverSecretKeySecretName: airflow2-keys
+secret:
+  - envName: AIRFLOW_CONN_SHOPLAKE_LOGS
+    secretName: airflow-log-connection
+    secretKey: connection
+createUserJob:
+  enabled: true
+  extraVolumes:
+    - name: admin-password
+      secret:
+        secretName: airflow2-admin
+  extraVolumeMounts:
+    - name: admin-password
+      mountPath: /var/run/shoplake-admin
+      readOnly: true
+  args:
+    - bash
+    - -ec
+    - |
+      exec airflow users create --username admin --role Admin --firstname Shoplake --lastname Admin --email admin@localhost.localdomain --password "$(cat /var/run/shoplake-admin/password)"
+migrateDatabaseJob:
+  useHelmHooks: false
+scheduler:
+  replicas: 1
+  serviceAccount:
+    create: false
+    name: shoplake-airflow
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "2", memory: 1Gi}
+webserver:
+  replicas: 1
+  startupProbe:
+    periodSeconds: 10
+    failureThreshold: 24
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1536Mi}
+dagProcessor:
+  enabled: true
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1536Mi}
+dags:
+  persistence:
+    enabled: false
+  gitSync:
+    enabled: false
+logs:
+  persistence:
+    enabled: true
+    existingClaim: airflow-logs
+config:
+  webserver:
+    workers: "2"
+  core:
+    load_examples: "False"
+    parallelism: "2"
+    max_active_tasks_per_dag: "1"
+  scheduler:
+    enable_health_check: "True"
+    parsing_processes: "1"
+  logging:
+    remote_logging: "True"
+    remote_base_log_folder: "s3://airflow-logs/shoplake"
+    remote_log_conn_id: "shoplake_logs"
+    encrypt_s3_logs: "False"
+    delete_local_logs: "False"
