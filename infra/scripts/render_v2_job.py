@@ -1,0 +1,100 @@
+"""Render a ShopLake V2 Kubernetes Job from lab parameters."""
+
+import argparse
+import json
+import re
+
+
+def matches(pattern):
+    def parse(value):
+        if re.fullmatch(pattern, value) is None:
+            raise argparse.ArgumentTypeError(f"Expected a value matching {pattern}")
+        return value
+
+    return parse
+
+
+def render_job(args):
+    dataset = ["--dataset", args.dataset]
+    cycle = [
+        "cycle", *dataset, "--run-key", args.run_key, "--landing-prefix", args.landing_prefix,
+        "--jar", "/app/v2.jar", "--batch-limit", str(args.batch_limit),
+    ]
+    env_from = [
+        {"configMapRef": {"name": "shoplake-config"}},
+        {"secretRef": {"name": "shoplake-secrets"}},
+        {"configMapRef": {"name": "shoplake-v2-worker"}},
+    ]
+
+    def container(name, arguments):
+        return {
+            "name": name,
+            "image": args.image,
+            "imagePullPolicy": "IfNotPresent",
+            "command": ["/usr/local/bin/python", "-m", "shoplake.v2_runtime"],
+            "args": arguments,
+            "envFrom": env_from,
+            "env": [
+                {"name": "SCHEMA_PREFIX", "value": args.schema_prefix},
+                {"name": "TRINO_SCHEMA", "value": f"{args.schema_prefix}_bronze"},
+            ],
+            "resources": {"requests": {"cpu": "100m", "memory": "256Mi", "ephemeral-storage": "256Mi"},
+                          "limits": {"cpu": "1", "memory": "1Gi", "ephemeral-storage": "2Gi"}},
+            "securityContext": {"runAsNonRoot": True, "runAsUser": 10001,
+                                "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+        }
+
+    labels = {"app": "shoplake-v2-worker", "shoplake-v2-run": args.run_key}
+    pod = {
+        "restartPolicy": "Never",
+        "serviceAccountName": "shoplake-task",
+        "automountServiceAccountToken": False,
+        "containers": [container("cycle", cycle)],
+    }
+    if args.node:
+        pod["nodeSelector"] = {"kubernetes.io/hostname": args.node}
+    if args.command == "bootstrap":
+        pod["initContainers"] = [
+            container("migrate", ["migrate"]),
+            container("register-snapshot", [
+                "init-dataset", *dataset, "--snapshot-id", args.snapshot_id,
+                "--high-watermark", str(args.high_watermark), "--snapshot-rows", str(args.snapshot_rows),
+            ]),
+        ]
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {"generateName": f"shoplake-v2-{args.command}-",
+                     "namespace": args.namespace, "labels": labels},
+        "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 7200,
+                 "template": {"metadata": {"labels": labels}, "spec": pod}},
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for mode in ("bootstrap", "cycle"):
+        job = commands.add_parser(mode)
+        job.add_argument("--dataset", type=matches(r"[a-z0-9][a-z0-9_-]{0,62}"), required=True)
+        job.add_argument("--schema-prefix", type=matches(r"v2_[a-z0-9][a-z0-9_]{0,39}"), required=True)
+        job.add_argument("--run-key", type=matches(r"[a-z][a-z0-9_]{0,31}"), required=True)
+        job.add_argument("--landing-prefix", type=matches(r"s3://[a-z0-9][a-z0-9.-]*/[^?#]+/"), required=True)
+        job.add_argument("--batch-limit", type=int, choices=range(1, 5), default=2)
+        job.add_argument("--namespace", default="shoplake")
+        job.add_argument("--image", default="shoplake-v2-worker:0.1.0")
+        job.add_argument("--node")
+        if mode == "bootstrap":
+            job.add_argument("--snapshot-id", required=True)
+            job.add_argument("--high-watermark", type=int, required=True)
+            job.add_argument("--snapshot-rows", type=int, required=True)
+    args = parser.parse_args()
+    if args.command == "bootstrap" and (
+        not args.snapshot_id.strip() or args.high_watermark < 0 or args.snapshot_rows < 1
+    ):
+        parser.error("bootstrap needs a snapshot ID, nonnegative high watermark and positive row count")
+    print(json.dumps(render_job(args), indent=2))
+
+
+if __name__ == "__main__":
+    main()
