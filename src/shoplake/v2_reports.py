@@ -66,11 +66,13 @@ def _upload_csv(store, bucket, key, binary_stream, checksum):
         if exc.response["Error"]["Code"] not in {"PreconditionFailed", "ConditionalRequestConflict", "412", "409"}:
             raise
 
-    response = store.client.get_object(Bucket=bucket, Key=key)
+    body = store.client.get_object(Bucket=bucket, Key=key)["Body"]
     actual = sha256()
-    with response["Body"] as body:
-        for block in body.iter_chunks(1024 * 1024):
+    try:
+        while block := body.read(1024 * 1024):
             actual.update(block)
+    finally:
+        body.close()
     if actual.hexdigest() != checksum:
         raise ConflictError("Immutable V2 report differs from the pinned Iceberg snapshot")
 
