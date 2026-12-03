@@ -40,6 +40,8 @@ def measure(config, dataset_id, landing_uri, first, last):
                 continue
             if batch_start < first or batch_end > last:
                 raise ValueError("Benchmark bounds must align to whole landed batches")
+            if manifest["row_count"] != batch_end - batch_start + 1:
+                raise ValueError("Benchmark requires one source record per batch position")
             windows.append((batch_start, batch_end))
             landed_at = entry["LastModified"]
             first_landing = landed_at if first_landing is None else min(first_landing, landed_at)

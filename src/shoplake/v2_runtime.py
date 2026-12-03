@@ -24,12 +24,16 @@ MAX_BATCH_BYTES = 32 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
 
 
+def _confirmed_batches(database, dataset):
+    return database.execute("""SELECT b.batch_id, b.checksum FROM shoplake_v2.source_batches b
+        JOIN shoplake_v2.commit_groups g USING (dataset_id, commit_group_id)
+        WHERE b.dataset_id = %s AND g.status = 'BRONZE_COMMITTED'""", (dataset,))
+
+
 def _landing_batches(store, database, dataset, location, directory, limit):
     bucket, prefix = s3_location(location)
     prefix = prefix.rstrip("/") + "/"
-    known = {row["batch_id"]: row["checksum"] for row in database.execute(
-        "SELECT batch_id, checksum FROM shoplake_v2.source_batches WHERE dataset_id = %s", (dataset,),
-    )}
+    known = {row["batch_id"]: row["checksum"] for row in _confirmed_batches(database, dataset)}
     found = []
     for page in store.client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix, Delimiter="/"):
         for item in page.get("Contents", []):
@@ -63,7 +67,7 @@ def _landing_batches(store, database, dataset, location, directory, limit):
     return found
 
 
-def _ingest_landing(config, database, dataset, location, jar, limit):
+def _ingest_landing(config, database, dataset, location, jar, limit, ack_dir):
     store = ObjectStore(config)
     env = {**os.environ, "CATALOG_URI": str(config.catalog_uri), "CATALOG_WAREHOUSE": config.catalog_warehouse,
            "WAREHOUSE_ID": str(config.warehouse_id), "S3_ENDPOINT_URL": str(config.s3_endpoint_url),
@@ -78,6 +82,13 @@ def _ingest_landing(config, database, dataset, location, jar, limit):
             for manifest in manifests:
                 cmd.extend(("--manifest", str(manifest)))
             subprocess.run(cmd, env=env, check=True)
+    if ack_dir:
+        ack_dir.mkdir(parents=True, exist_ok=True)
+        for row in _confirmed_batches(database, dataset):
+            filename = row["batch_id"]
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", filename):
+                raise LakehouseError("Confirmed V2 batch has an invalid ID")
+            (ack_dir / f"{filename}.ack").touch(exist_ok=True)
 
 
 def migrate(database, directory):
@@ -202,7 +213,8 @@ def _expire_snapshots(config, database, cursor, table, days):
         FROM shoplake_v2.latest_publications WHERE schema_prefix = %s AND {snapshot_column} IS NOT NULL""",
                                                               (config.schema_prefix,))}
     metadata = v2_mart(config, table + "$snapshots")
-    cursor.execute(f"SELECT snapshot_id FROM {metadata} WHERE committed_at <= current_timestamp - INTERVAL '{days:d}' DAY")
+    cursor.execute(f"""SELECT snapshot_id FROM {metadata}
+        WHERE committed_at <= current_timestamp - INTERVAL '{days - 1:d}' DAY""")
     if pinned.intersection(row[0] for row in cursor.fetchall()):
         return False
     cursor.execute(f"ALTER TABLE {v2_mart(config, table)} EXECUTE expire_snapshots(retention_threshold => '{days:d}d')")
@@ -273,6 +285,7 @@ def main(argv=None):
     cycle.add_argument("--landing-prefix", required=True)
     cycle.add_argument("--jar", type=Path, default=Path("/app/v2.jar"))
     cycle.add_argument("--batch-limit", type=int, default=2, choices=range(1, 5))
+    cycle.add_argument("--ack-dir", type=Path, default=os.environ.get("SHOPLAKE_V2_ACK_DIR"))
     maintenance = commands.add_parser("maintenance")
     maintenance.add_argument("--dataset", required=True)
     maintenance.add_argument("--compact", action="store_true")
@@ -309,7 +322,7 @@ def main(argv=None):
                     in_flight = database.execute("""SELECT run_key, dataset_id, schema_prefix FROM shoplake_v2.pipeline_runs
                         WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone()
                     if in_flight is None:
-                        _ingest_landing(config, database, args.dataset, args.landing_prefix, args.jar, args.batch_limit)
+                        _ingest_landing(config, database, args.dataset, args.landing_prefix, args.jar, args.batch_limit, args.ack_dir)
                     elif in_flight["dataset_id"] == args.dataset and in_flight["schema_prefix"] == config.schema_prefix:
                         args.run_key = in_flight["run_key"]
                     else:

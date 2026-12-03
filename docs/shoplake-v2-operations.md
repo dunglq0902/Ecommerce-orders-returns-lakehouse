@@ -3,6 +3,7 @@
 ## Khởi chạy an toàn
 
 - Gán một `SCHEMA_PREFIX` riêng theo mẫu `v2_<scope>`. Giữ `DATASET_ID`, prefix landing và đường dẫn báo cáo cố định cho dataset đó. V1 tiếp tục đọc manifest V1.
+- Build cả hai JAR Java bằng `java/mvnw.cmd -f java/pom.xml verify`. Dùng [CLI nguồn Java](../java/shoplake-source/README.md) từ máy phát dữ liệu hoặc `infra/scripts/render_v2_source.py` để render Job snapshot, Job history và Deployment producer trong k3d. Tạo PVC nguồn và dùng chung đường dẫn ACK theo dataset nếu bật backpressure.
 - Chạy `python -m shoplake.v2_runtime migrate` trước khi nạp nguồn. Đăng ký tổng số dòng snapshot, ID snapshot và watermark H bằng `init-dataset`. Chọn H theo manifest nguồn.
 - Chạy `cycle` với Java CLI đã build, prefix landing S3 và run key ổn định cho mỗi lượt. Công bố snapshot trước, rồi xử lý CDC từ W đã áp dụng. `AWAITING_SNAPSHOT` và `NO_CHANGES` là trạng thái bình thường khi chưa đủ đầu vào.
 - Mỗi publication chứa snapshot ID của hai bảng Gold, checkpoint nguồn và checksum của CSV. PostgreSQL lưu con trỏ V2. Cấu hình Streamlit qua `SHOPLAKE_V2_DATASET_ID` và `SHOPLAKE_V2_READ_DSN`, dùng vai trò chỉ đọc view `shoplake_v2.latest_publications`.

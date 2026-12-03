@@ -6,8 +6,10 @@ COPY java/.mvn .mvn
 COPY java/mvnw java/pom.xml ./
 COPY java/shoplake-ingestion/pom.xml shoplake-ingestion/
 COPY java/shoplake-cli/pom.xml shoplake-cli/
+COPY java/shoplake-source/pom.xml shoplake-source/
 COPY java/shoplake-ingestion/src shoplake-ingestion/src
 COPY java/shoplake-cli/src shoplake-cli/src
+COPY java/shoplake-source/src shoplake-source/src
 RUN --mount=type=cache,target=/root/.m2 sed -i 's/\r$//' mvnw .mvn/wrapper/maven-wrapper.properties \
     && chmod +x mvnw && ./mvnw --batch-mode --no-transfer-progress -Dmaven.test.skip=true package
 
@@ -28,6 +30,7 @@ RUN /usr/local/bin/python -m venv /opt/dbt \
     && /opt/dbt/bin/pip check
 COPY --from=jre /opt/java/openjdk /opt/java/openjdk
 COPY --from=java /build/shoplake-cli/target/shoplake-cli-0.1.0-SNAPSHOT.jar /app/v2.jar
+COPY --from=java /build/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar /app/v2-source.jar
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY dbt_v2 ./dbt_v2

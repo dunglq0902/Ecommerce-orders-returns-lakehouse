@@ -10,6 +10,7 @@
   <modules>
     <module>shoplake-ingestion</module>
     <module>shoplake-cli</module>
+    <module>shoplake-source</module>
   </modules>
 
   <properties>
