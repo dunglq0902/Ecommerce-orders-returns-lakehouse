@@ -51,7 +51,7 @@ public final class LakekeeperCatalog {
                 "s3.path-style-access", "true");
     }
 
-    private static String endpoint(Map<String, String> environment, String name) {
+    static String endpoint(Map<String, String> environment, String name) {
         URI uri;
         try {
             uri = URI.create(required(environment, name));
@@ -66,7 +66,7 @@ public final class LakekeeperCatalog {
         return uri.toString();
     }
 
-    private static String required(Map<String, String> environment, String name) {
+    static String required(Map<String, String> environment, String name) {
         String value = environment.get(name);
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("Missing environment variable " + name);

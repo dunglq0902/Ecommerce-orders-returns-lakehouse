@@ -32,15 +32,15 @@ import java.util.regex.Pattern;
 
 /** Evaluates the bounded V1 JSONL contract before an Iceberg append can begin. */
 public final class V1BatchReader {
-    private static final int MANIFEST_LIMIT = 64 * 1024;
-    private static final int DATA_LIMIT = 32 * 1024 * 1024;
-    private static final int ROW_LIMIT = 25_000;
+    static final int MANIFEST_LIMIT = 64 * 1024;
+    static final int DATA_LIMIT = 32 * 1024 * 1024;
+    static final int ROW_LIMIT = 25_000;
     private static final Pattern NON_WHITESPACE = Pattern.compile("\\S", Pattern.UNICODE_CHARACTER_CLASS);
-    private static final Pattern BATCH_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]*");
-    private static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
+    static final Pattern BATCH_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]*");
+    static final Pattern SHA_256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern WINDOWS_DRIVE = Pattern.compile("^[A-Za-z]:.*");
-    private static final DateTimeFormatter CANONICAL_TIME = new DateTimeFormatterBuilder().appendInstant(6).toFormatter();
-    private static final ObjectMapper JSON = new ObjectMapper(JsonFactory.builder()
+    static final DateTimeFormatter CANONICAL_TIME = new DateTimeFormatterBuilder().appendInstant(6).toFormatter();
+    static final ObjectMapper JSON = new ObjectMapper(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .disable(JsonWriteFeature.WRITE_HEX_UPPER_CASE)
             .build())
@@ -90,6 +90,16 @@ public final class V1BatchReader {
         requireFields(manifest, MANIFEST_FIELDS);
         String batchId = text(manifest, "batch_id");
         require(BATCH_ID.matcher(batchId).matches(), "invalid batch_id");
+        String fileName = fileName(manifest);
+        String checksum = text(manifest, "checksum");
+        require(SHA_256.matcher(checksum).matches(), "invalid checksum");
+        require(SOURCE_SYSTEM.equals(text(manifest, "source_system")), "unsupported source_system");
+        return new V1Batch.Manifest(
+                batchId, fileName, checksum, (int) positive(manifest, "row_count", ROW_LIMIT),
+                timestamp(manifest, "received_at"));
+    }
+
+    static String fileName(JsonNode manifest) {
         String fileName = text(manifest, "file_name");
         require(fileName.endsWith(".jsonl")
                         && !fileName.startsWith("/")
@@ -99,12 +109,7 @@ public final class V1BatchReader {
                         && !WINDOWS_DRIVE.matcher(fileName).matches()
                         && !Arrays.asList(fileName.split("/")).contains(".."),
                 "file_name must be a relative .jsonl path without traversal");
-        String checksum = text(manifest, "checksum");
-        require(SHA_256.matcher(checksum).matches(), "invalid checksum");
-        require(SOURCE_SYSTEM.equals(text(manifest, "source_system")), "unsupported source_system");
-        return new V1Batch.Manifest(
-                batchId, fileName, checksum, (int) positive(manifest, "row_count", ROW_LIMIT),
-                timestamp(manifest, "received_at"));
+        return fileName;
     }
 
     private static V1Batch.Event event(JsonNode event) throws IOException {
@@ -116,7 +121,7 @@ public final class V1BatchReader {
         positive(event, "schema_version", 1);
         Instant occurredAt = timestamp(event, "occurred_at");
         JsonNode payload = event.get("payload");
-        validatePayload(entityType, entityId, payload);
+        validatePayload(entityType, entityId, payload, false);
         ObjectNode identity = JSON.createObjectNode();
         identity.put("entity_type", entityType);
         identity.put("entity_id", entityId);
@@ -128,9 +133,10 @@ public final class V1BatchReader {
                 canonicalJson(payload), sha256(canonicalJson(identity).getBytes(StandardCharsets.UTF_8)));
     }
 
-    private static void validatePayload(String entityType, String entityId, JsonNode value) {
+    static void validatePayload(String entityType, String entityId, JsonNode value, boolean v2) {
         Set<String> entityFields = switch (entityType) {
             case "product" -> Set.of("product_id", "product_name", "category", "list_price_vnd");
+            case "customer" -> Set.of("customer_id", "name", "segment", "email", "phone", "address");
             case "order" -> Set.of("order_id", "status", "completed_at");
             case "order_item" -> Set.of("order_item_id", "order_id", "product_id", "quantity", "unit_price_vnd", "line_amount_vnd");
             case "return" -> Set.of("return_id", "order_id", "order_item_id", "status", "return_quantity", "refund_amount_vnd", "returned_at");
@@ -138,6 +144,10 @@ public final class V1BatchReader {
         };
         var fields = new HashSet<>(PAYLOAD_FIELDS);
         fields.addAll(entityFields);
+        require(v2 || !entityType.equals("customer"), "unsupported entity_type");
+        if (v2 && entityType.equals("order")) {
+            fields.add("customer_id");
+        }
         requireFields(value, fields);
         var payload = (ObjectNode) value;
         require(entityId.equals(text(payload, entityType + "_id")), "entity_id must match the payload primary key");
@@ -154,7 +164,17 @@ public final class V1BatchReader {
                 text(payload, "category");
                 positive(payload, "list_price_vnd", Long.MAX_VALUE);
             }
+            case "customer" -> {
+                for (String field : Set.of("name", "email", "phone", "address")) {
+                    text(payload, field);
+                }
+                require(Set.of("prospect", "regular", "frequent", "vip").contains(text(payload, "segment")),
+                        "invalid customer segment");
+            }
             case "order" -> {
+                if (v2) {
+                    text(payload, "customer_id");
+                }
                 String status = text(payload, "status");
                 require(Set.of("pending", "completed", "cancelled").contains(status), "invalid order status");
                 boolean completed = !payload.get("completed_at").isNull();
@@ -190,7 +210,7 @@ public final class V1BatchReader {
         return instant;
     }
 
-    private static Instant timestamp(JsonNode object, String field) {
+    static Instant timestamp(JsonNode object, String field) {
         String value = text(object, field);
         if (value.length() > 10 && value.charAt(10) == ' ') {
             value = value.substring(0, 10) + 'T' + value.substring(11);
@@ -209,14 +229,14 @@ public final class V1BatchReader {
         require(!value.isBefore(start) && !value.isAfter(end), field + " must be between created_at and updated_at");
     }
 
-    private static void requireFields(JsonNode object, Set<String> expected) {
+    static void requireFields(JsonNode object, Set<String> expected) {
         require(object != null && object.isObject(), "expected a JSON object");
         var actual = new HashSet<String>();
         object.fieldNames().forEachRemaining(actual::add);
         require(expected.equals(actual), "expected exactly the fields " + new TreeSet<>(expected));
     }
 
-    private static String text(JsonNode object, String field) {
+    static String text(JsonNode object, String field) {
         JsonNode value = object.get(field);
         require(value != null && value.isTextual() && NON_WHITESPACE.matcher(value.textValue()).find(),
                 field + " must be a nonempty string");
@@ -224,7 +244,7 @@ public final class V1BatchReader {
         return value.textValue();
     }
 
-    private static long positive(JsonNode object, String field, long max) {
+    static long positive(JsonNode object, String field, long max) {
         JsonNode value = object.get(field);
         require(value != null && value.isIntegralNumber() && value.canConvertToLong()
                         && value.longValue() > 0 && value.longValue() <= max,
@@ -232,13 +252,13 @@ public final class V1BatchReader {
         return value.longValue();
     }
 
-    private static void require(boolean condition, String message) {
+    static void require(boolean condition, String message) {
         if (!condition) {
             throw new IllegalArgumentException(message);
         }
     }
 
-    private static byte[] readBounded(Path path, int limit) throws IOException {
+    static byte[] readBounded(Path path, int limit) throws IOException {
         try (var input = Files.newInputStream(path)) {
             byte[] bytes = input.readNBytes(limit + 1);
             require(bytes.length <= limit, path + " exceeds " + limit + " bytes");
@@ -246,14 +266,14 @@ public final class V1BatchReader {
         }
     }
 
-    private static String utf8(byte[] bytes) throws IOException {
+    static String utf8(byte[] bytes) throws IOException {
         return StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes)).toString();
     }
 
-    private static String canonicalJson(JsonNode object) throws IOException {
+    static String canonicalJson(JsonNode object) throws IOException {
         return JSON.writeValueAsString(sortObjectKeys(object));
     }
 
@@ -268,7 +288,7 @@ public final class V1BatchReader {
         return ordered;
     }
 
-    private static String sha256(byte[] bytes) {
+    static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException impossible) {

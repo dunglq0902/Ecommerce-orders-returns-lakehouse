@@ -61,7 +61,12 @@ public final class BronzeWriter {
         if (!namespace.matches("[a-z][a-z0-9_]*") || !tableName.matches("[a-z][a-z0-9_]*")) {
             throw new IllegalArgumentException("Invalid Bronze namespace or table name");
         }
-        table = loadOrCreate(catalog, namespaces, TableIdentifier.of(namespace, tableName));
+        table = loadOrCreate(catalog, namespaces, TableIdentifier.of(namespace, tableName), Map.of(
+                "format-version", "2", "write.parquet.compression-codec", "zstd"));
+        requireCompatible(table);
+    }
+
+    static void requireCompatible(Table table) {
         if (!table.spec().isUnpartitioned()) {
             throw new IllegalArgumentException("R1 v1 compatibility writer requires an unpartitioned Bronze table");
         }
@@ -76,7 +81,8 @@ public final class BronzeWriter {
 
     public record Result(String batchId, int rows, long snapshotId, boolean replayed) {}
 
-    private static Table loadOrCreate(Catalog catalog, SupportsNamespaces namespaces, TableIdentifier identifier) {
+    static Table loadOrCreate(Catalog catalog, SupportsNamespaces namespaces, TableIdentifier identifier,
+                              Map<String, String> tableProperties) {
         try {
             return catalog.loadTable(identifier);
         } catch (NoSuchTableException absent) {
@@ -89,9 +95,7 @@ public final class BronzeWriter {
                 }
             }
             try {
-                return catalog.createTable(identifier, SCHEMA, PartitionSpec.unpartitioned(), Map.of(
-                        "format-version", "2",
-                        "write.parquet.compression-codec", "zstd"));
+                return catalog.createTable(identifier, SCHEMA, PartitionSpec.unpartitioned(), tableProperties);
             } catch (AlreadyExistsException concurrentCreate) {
                 return catalog.loadTable(identifier);
             }

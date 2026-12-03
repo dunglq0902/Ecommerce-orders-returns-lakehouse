@@ -46,3 +46,24 @@ ORDER BY batch_id;
 ```
 
 Use a single writer per compatibility namespace, process small groups of local fixtures, and retain their Iceberg snapshots while verifying replay. This compatibility entry point records the local file URI. The durable commit-intent, immutable Raw upload and strict checkpoint protocols belong to the v2 ingestion path.
+
+## V2 ingestion
+
+Initialize the dataset with the v2 coordinator before running Java. Apply PostgreSQL control and orchestration migrations in the same database first. Select at most 16 manifests from one dataset, with at most 25,000 rows and 64 MiB of combined source bytes. The command validates the entire selection before writing and derives the group checksum from the sorted batch IDs, JSONL checksums and exact manifest bytes.
+
+```text
+java -jar java/shoplake-cli/target/shoplake-cli-0.1.0-SNAPSHOT.jar validate-v2 --manifest fixtures/v2/S01.manifest.json
+java -jar java/shoplake-cli/target/shoplake-cli-0.1.0-SNAPSHOT.jar ingest-v2 --namespace v2_tiny_bronze --manifest fixtures/v2/S01.manifest.json
+```
+
+V2 additionally uses `S3_RAW_BUCKET` and `OPS_POSTGRES_DSN`. The PostgreSQL connection accepts a standard `postgresql://` URI with URI-encoded credentials or an explicit `--jdbc-url`. JDBC usernames and passwords can be passed through `OPS_POSTGRES_USER` and `OPS_POSTGRES_PASSWORD`. The table is bound to the initialized dataset and warehouse and keeps that binding in its Iceberg table properties.
+
+Each batch stores its exact source data and manifest under `s3://<raw-bucket>/v2/dataset_id=<dataset>/`, with the manifest made visible last. PostgreSQL records the immutable group and batch membership before the Iceberg append starts. An append writes one snapshot for the group. The registry becomes eligible for checkpoint processing only after Java verifies the snapshot summary and every expected Bronze row. Known batches retain their original group. The coordinator owns snapshot readiness, strict CDC checkpoints and publication.
+
+### Restart and recovery
+
+The PostgreSQL advisory session lock serializes cooperative warehouse writers. A durable owner row keeps another writer from taking over if a process dies during a commit. A failed or missing response can leave a group in `COMMITTING` or `COMMIT_UNKNOWN`. Verify that the previous process and remote commit have stopped. Retrieve the owner UUID from `shoplake_v2.writer_ownership` and repeat the original manifest selection with `--recover-owner <UUID>`. Java verifies the original Iceberg snapshot and registers it without writing another one.
+
+If the original commit is definitively absent and its execution has stopped, `--retry-uncommitted` with the owner UUID permits a fresh append after checking Iceberg again. Keep the original manifests and referenced snapshots available throughout recovery. A change in manifest membership, content or Raw location fails verification.
+
+On an isolated fixture dataset, `SHOPLAKE_V2_TEST_FAILURE=after_parquet` interrupts before the commit and `SHOPLAKE_V2_TEST_FAILURE=after_iceberg_commit` interrupts before PostgreSQL registration. Unset the variable when retrying. Failure before a commit may leave an unreferenced Parquet file for Iceberg maintenance.
