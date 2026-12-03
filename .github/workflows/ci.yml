@@ -50,6 +50,35 @@ jobs:
       - run: python -m pip check
       - run: python -m pytest tests/unit/test_dashboard.py -q
 
+  v2-compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: ./java/mvnw -f java/pom.xml --batch-mode verify
+      - run: python -m pip install ".[dev]" jsonschema==4.26.0
+      - run: python -m pytest -q contracts/test_contract_fixtures.py
+      - run: python oracle/v2.py --source fixtures/v2 --checkpoint 102
+      - name: Verify V2 PostgreSQL control plane
+        run: |
+          docker run --rm -d --name shoplake-v2-ci -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16.15
+          trap 'docker stop shoplake-v2-ci' EXIT
+          for attempt in $(seq 1 30); do
+            docker exec shoplake-v2-ci pg_isready -q -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          for script in infra/postgres/migrations/V*.sql infra/tests/v2_checkpoint.sql; do
+            docker exec -i shoplake-v2-ci psql -X -U postgres -v ON_ERROR_STOP=1 < "$script"
+          done
+
   integration:
     if: github.event_name == 'workflow_dispatch' && (inputs.integration || inputs.scale)
     runs-on: ubuntu-24.04

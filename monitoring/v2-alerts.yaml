@@ -1,0 +1,21 @@
+groups:
+  - name: shoplake-v2
+    rules:
+      - alert: ShoplakeV2CommitNeedsReconciliation
+        expr: shoplake_v2_unresolved_commits > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "ShopLake V2 has a Bronze commit awaiting reconciliation"
+      - alert: ShoplakeV2SourceGap
+        expr: shoplake_v2_max_received_position > shoplake_v2_contiguous_position
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "ShopLake V2 is holding the contiguous checkpoint at an incomplete source prefix"
+      - alert: ShoplakeV2PublicationBehind
+        expr: (shoplake_v2_contiguous_position > shoplake_v2_published_checkpoint) and shoplake_v2_publication_age_seconds > 600
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "ShopLake V2 has available source positions waiting to be published"

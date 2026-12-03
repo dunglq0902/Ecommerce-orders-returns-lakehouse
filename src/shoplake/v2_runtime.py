@@ -192,7 +192,21 @@ def _transform(config, database, dataset_id, run_key, project, dbt):
     return {"stage": "PUBLISHED", "run_key": run_key, "source_checkpoint": run["w_end"]}
 
 
-def _maintenance(config, database, dataset_id, compact):
+def _expire_snapshots(config, database, cursor, table, days):
+    snapshot_column = "daily_snapshot_id" if table == MARTS["daily"] else "product_snapshot_id"
+    pinned = {row["snapshot_id"] for row in database.execute(f"""SELECT {snapshot_column} AS snapshot_id
+        FROM shoplake_v2.latest_publications WHERE schema_prefix = %s AND {snapshot_column} IS NOT NULL""",
+                                                              (config.schema_prefix,))}
+    metadata = v2_mart(config, table + "$snapshots")
+    cursor.execute(f"SELECT snapshot_id FROM {metadata} WHERE committed_at <= current_timestamp - INTERVAL '{days:d}' DAY")
+    if pinned.intersection(row[0] for row in cursor.fetchall()):
+        return False
+    cursor.execute(f"ALTER TABLE {v2_mart(config, table)} EXECUTE expire_snapshots(retention_threshold => '{days:d}d')")
+    cursor.fetchall()
+    return True
+
+
+def _maintenance(config, database, dataset_id, compact, expire_days):
     dataset = database.execute("""SELECT * FROM shoplake_v2.datasets
         WHERE dataset_id = %s AND warehouse_key = %s""", (dataset_id, str(config.warehouse_id))).fetchone()
     if dataset is None:
@@ -202,19 +216,23 @@ def _maintenance(config, database, dataset_id, compact):
     unknown = database.execute("""SELECT count(*) AS count FROM shoplake_v2.commit_groups
         WHERE dataset_id = %s AND status IN ('COMMITTING', 'COMMIT_UNKNOWN')""", (dataset_id,)).fetchone()["count"]
 
-    if compact:
+    expired_tables = 0
+    if compact or expire_days:
         warehouse = dataset["warehouse_key"]
         owner = _claim_writer(database, warehouse)
         in_flight = database.execute("""SELECT EXISTS (SELECT 1 FROM shoplake_v2.pipeline_runs
             WHERE warehouse_key = %s AND stage <> 'PUBLISHED') AS pending""", (warehouse,)).fetchone()["pending"]
         if in_flight or unknown or publication is None:
             _release_writer(database, warehouse, owner)
-            raise LakehouseError("Compaction requires a verified publication and no unfinished run or commit")
+            raise LakehouseError("Iceberg maintenance requires a publication and no unfinished run or commit")
         with trino_connection(config) as trino:
             cursor = trino.cursor()
             for table in MARTS.values():
-                cursor.execute(f"ALTER TABLE {v2_mart(config, table)} EXECUTE optimize(file_size_threshold => '128MB')")
-                cursor.fetchall()
+                if compact:
+                    cursor.execute(f"ALTER TABLE {v2_mart(config, table)} EXECUTE optimize(file_size_threshold => '128MB')")
+                    cursor.fetchall()
+                if expire_days and _expire_snapshots(config, database, cursor, table, expire_days):
+                    expired_tables += 1
         _release_writer(database, warehouse, owner)
 
     return {
@@ -226,6 +244,7 @@ def _maintenance(config, database, dataset_id, compact):
         "publication_age_seconds": publication["age_seconds"] if publication else None,
         "snapshot_rows_received": dataset["received_snapshot_rows"],
         "snapshot_rows_expected": dataset["snapshot_row_count"],
+        "gold_tables_expired": expired_tables,
     }
 
 
@@ -253,6 +272,7 @@ def main(argv=None):
     maintenance = commands.add_parser("maintenance")
     maintenance.add_argument("--dataset", required=True)
     maintenance.add_argument("--compact", action="store_true")
+    maintenance.add_argument("--expire-after-days", type=int, choices=range(14, 366), metavar="DAYS")
     maintenance.add_argument("--metrics", action="store_true")
     clear = commands.add_parser("clear-stopped-writer", help="Release ownership after the old job and all its queries have terminated")
     clear.add_argument("--owner-token", type=UUID, required=True)
@@ -271,7 +291,7 @@ def main(argv=None):
             if args.command == "init-dataset":
                 initialize_dataset(database, warehouse, args.dataset, args.snapshot_id, args.high_watermark, args.snapshot_rows)
             elif args.command == "maintenance":
-                result = _maintenance(config, database, args.dataset, args.compact)
+                result = _maintenance(config, database, args.dataset, args.compact, args.expire_after_days)
                 if args.metrics:
                     for name, value in result.items():
                         if value is not None:

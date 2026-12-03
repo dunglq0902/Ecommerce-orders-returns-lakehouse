@@ -5,6 +5,7 @@ application buckets. Airflow history, credentials and live source producers are
 outside this backup. Stop producers first. Output must be a new private folder.
 """
 import argparse
+from contextlib import ExitStack
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -15,6 +16,11 @@ from datetime import datetime, timezone
 from shoplake.config import load_config
 from shoplake.object_store import ObjectStore
 from shoplake.ops import Ops
+from shoplake.v2_runtime import _writer_lock
+
+
+LATEST_V2 = """SELECT dataset_id, source_checkpoint, manifest_hash
+    FROM shoplake_v2.latest_publications ORDER BY dataset_id"""
 
 
 def inventory(store, buckets):
@@ -52,13 +58,25 @@ def kubectl_args(kubeconfig):
     return args
 
 
-def backup(config, kubeconfig, output):
+def backup(config, kubeconfig, output, include_v2=False):
     store, ops = ObjectStore(config), Ops(config)
     output.mkdir(parents=True, exist_ok=False)
     buckets = [config.s3_raw_bucket, config.s3_lakehouse_bucket, config.s3_reports_bucket]
     command = [*kubectl_args(kubeconfig), "exec", "deployment/postgres", "--"]
     files = []
-    with ops.lock():
+    with ExitStack() as locks:
+        locks.enter_context(ops.lock())
+        v2_publications = None
+        if include_v2:
+            db = locks.enter_context(ops.connect())
+            warehouse = str(config.warehouse_id)
+            _writer_lock(db, warehouse)
+            if db.execute("SELECT 1 FROM shoplake_v2.writer_ownership WHERE warehouse_key = %s", (warehouse,)).fetchone():
+                raise ValueError("Recover or stop the active V2 writer before backup")
+            if db.execute("""SELECT 1 FROM shoplake_v2.pipeline_runs
+                WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone():
+                raise ValueError("Complete the unfinished V2 publication before backup")
+            v2_publications = [list(row.values()) for row in db.execute(LATEST_V2)]
         with ops.connect() as db:
             if db.execute("SELECT count(*) n FROM ops.pipeline_runs WHERE status='RUNNING'").fetchone()["n"]:
                 raise ValueError("Wait for every RUNNING owner to finish before backup")
@@ -68,8 +86,11 @@ def backup(config, kubeconfig, output):
             with path.open("xb") as stream:
                 subprocess.run([*command, "pg_dump", "-U", "postgres", "-Fc", database], stdout=stream,
                                stderr=subprocess.PIPE, check=True)
-            data = path.read_bytes()
-            files.append({"file": path.name, "database": database, "bytes": len(data), "sha256": sha256(data).hexdigest()})
+            with path.open("rb") as stream:
+                checksum = sha256()
+                while chunk := stream.read(1024 * 1024):
+                    checksum.update(chunk)
+            files.append({"file": path.name, "database": database, "bytes": path.stat().st_size, "sha256": checksum.hexdigest()})
         for index, entry in enumerate(before):
             path = output / f"object-{index:08d}.bin"
             response = store.client.get_object(Bucket=entry["bucket"], Key=entry["key"], IfMatch=entry["etag"])
@@ -89,6 +110,8 @@ def backup(config, kubeconfig, output):
             raise ValueError("Bucket inventory changed during backup; stop external producers")
         manifest = {"created_at": datetime.now(timezone.utc).isoformat(), "warehouse_id": str(config.warehouse_id),
                     "scope": "catalog, ops and application buckets; excludes credentials and Airflow history", "files": files}
+        if v2_publications is not None:
+            manifest["v2_publications"] = v2_publications
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return verify(output)
 
@@ -102,6 +125,7 @@ def restore_drill(folder, kubeconfig, prefix):
     if not re.fullmatch(r"restore_[a-z0-9_]{1,40}", prefix):
         raise ValueError("Use an isolated restore_ database prefix")
     result = verify(folder)
+    manifest = json.loads((folder / "manifest.json").read_bytes())
     base = [*kubectl_args(kubeconfig), "exec"]
     restored = []
     for name in ("catalog", "ops"):
@@ -113,6 +137,14 @@ def restore_drill(folder, kubeconfig, prefix):
                             "--exit-on-error", "--no-owner", "--no-acl", "-d", database],
                            stdin=stream, check=True, capture_output=True)
         restored.append(database)
+    if "v2_publications" in manifest:
+        rows = subprocess.run([*base, "deployment/postgres", "--", "psql", "-U", "postgres", "-d", restored[1],
+                               "-v", "ON_ERROR_STOP=1", "-At", "-c",
+                               f"SELECT json_build_array(dataset_id, source_checkpoint, manifest_hash) FROM ({LATEST_V2}) published"],
+                              capture_output=True, text=True, check=True).stdout.splitlines()
+        if [json.loads(row) for row in rows] != manifest["v2_publications"]:
+            raise ValueError("Restored V2 publication checkpoints or hashes differ")
+        result["verified_v2_publications"] = len(rows)
     return {**result, "restored_databases": restored, "scope": "SQL database restore and all object checksum verification; no service failover"}
 
 
@@ -123,6 +155,7 @@ def main():
     parser.add_argument("--env-file", type=Path, default=Path("infra/.runtime/host.env"))
     parser.add_argument("--kubeconfig", type=Path, help="Override the kubeconfig containing k3d-shoplake")
     parser.add_argument("--restore-prefix", default="restore_shoplake")
+    parser.add_argument("--include-v2", action="store_true", help="Fence V2 writers and record publication pointers")
     args = parser.parse_args()
     try:
         if args.operation == "verify":
@@ -130,7 +163,7 @@ def main():
         elif args.operation == "restore-drill":
             result = restore_drill(args.output, args.kubeconfig, args.restore_prefix)
         else:
-            result = backup(load_config(env_file=args.env_file), args.kubeconfig, args.output)
+            result = backup(load_config(env_file=args.env_file), args.kubeconfig, args.output, args.include_v2)
     except Exception as exc:
         print(json.dumps({"passed": False, "error_type": type(exc).__name__}))
         return 1

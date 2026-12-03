@@ -16,6 +16,7 @@ the accepted formats and fixture checks.
 - [V1 tests, recovery, and scale acceptance](tests/README.md)
 - [Java CLI build and compatibility tests](java/README.md)
 - [V2 snapshot, CDC, and late-refund fixture](fixtures/v2/README.md)
+- [V2 operations and acceptance](docs/shoplake-v2-operations.md)
 
 Copy `.env.example` to a local `.env` and set connection details for your lab.
 Run V2 in a dedicated `v2_` schema prefix to isolate its Bronze, transform, and

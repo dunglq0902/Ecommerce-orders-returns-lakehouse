@@ -120,7 +120,7 @@ def test_snapshot_late_refund_and_retries(warehouse):
         )
 
     def apply(run_key):
-        for macro in ("v2_prepare_gold", "v2_apply_silver", "v2_verify_silver", "v2_apply_gold"):
+        for macro in ("v2_prepare_gold", "v2_apply_silver", "v2_verify_silver", "v2_apply_gold", "v2_verify_gold"):
             run(macro, dataset_id=dataset, run_key=run_key)
 
     def money():
