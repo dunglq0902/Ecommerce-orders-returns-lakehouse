@@ -19,6 +19,7 @@ def render_job(args):
     cycle = [
         "cycle", *dataset, "--run-key", args.run_key, "--landing-prefix", args.landing_prefix,
         "--jar", "/app/v2.jar", "--batch-limit", str(args.batch_limit),
+        "--group-limit", str(args.group_limit), "--checkpoint-window", str(args.checkpoint_window),
     ]
     env_from = [
         {"configMapRef": {"name": "shoplake-config"}},
@@ -92,7 +93,9 @@ def main():
         job.add_argument("--schema-prefix", type=matches(r"v2_[a-z0-9][a-z0-9_]{0,39}"), required=True)
         job.add_argument("--run-key", type=matches(r"[a-z][a-z0-9_]{0,31}"), required=True)
         job.add_argument("--landing-prefix", type=matches(r"s3://[a-z0-9][a-z0-9.-]*/[^?#]+/"), required=True)
-        job.add_argument("--batch-limit", type=int, choices=range(1, 5), default=2)
+        job.add_argument("--batch-limit", type=int, choices=range(1, 17), default=2)
+        job.add_argument("--group-limit", type=int, default=1)
+        job.add_argument("--checkpoint-window", type=int, default=25_000)
         job.add_argument("--namespace", default="shoplake")
         job.add_argument("--image", default="shoplake-v2-worker:0.1.0")
         job.add_argument("--ops-secret", help="Secret with OPS_POSTGRES_DSN for a separate control database.")
@@ -103,6 +106,8 @@ def main():
             job.add_argument("--high-watermark", type=int, required=True)
             job.add_argument("--snapshot-rows", type=int, required=True)
     args = parser.parse_args()
+    if args.group_limit < 1 or not 1 <= args.checkpoint_window <= 250_000:
+        parser.error("Use a positive group limit and a checkpoint window between 1 and 250000")
     if args.command == "bootstrap" and (
         not args.snapshot_id.strip() or args.high_watermark < 0 or args.snapshot_rows < 1
     ):

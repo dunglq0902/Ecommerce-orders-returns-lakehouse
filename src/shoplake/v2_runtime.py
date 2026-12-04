@@ -2,6 +2,7 @@
 
 import argparse
 from hashlib import sha256
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ from shoplake.v2_reports import MARTS, current_gold_snapshots, export_v2, trino_
 
 MAX_BATCH_BYTES = 32 * 1024 * 1024
 MAX_MANIFEST_BYTES = 64 * 1024
+MAX_GROUP_BYTES = 64 * 1024 * 1024
+MAX_GROUP_ROWS = 25_000
 
 
 def _confirmed_batches(database, dataset):
@@ -60,11 +63,12 @@ def restore_landing(database, store, dataset, destination):
     return restored
 
 
-def _landing_batches(store, database, dataset, location, directory, limit):
+def _landing_groups(store, database, dataset, location, batch_limit):
     bucket, prefix = s3_location(location)
     prefix = prefix.rstrip("/") + "/"
     known = {row["batch_id"]: row["checksum"] for row in _confirmed_batches(database, dataset)}
-    found = []
+    group = []
+    group_rows = group_bytes = 0
     for page in store.client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix, Delimiter="/"):
         for item in page.get("Contents", []):
             key = item["Key"]
@@ -86,18 +90,27 @@ def _landing_batches(store, database, dataset, location, directory, limit):
                 if known[batch] != manifest.get("checksum"):
                     raise LakehouseError(f"V2 landing checksum changed for batch {batch}")
                 continue
-            batch_dir = directory / str(len(found))
-            batch_dir.mkdir()
-            (batch_dir / file).write_bytes(store.bounded_get(bucket, prefix + file, MAX_BATCH_BYTES))
-            manifest_path = batch_dir / "batch.manifest.json"
-            manifest_path.write_bytes(manifest_bytes)
-            found.append(manifest_path)
-            if len(found) == limit:
-                return found
-    return found
+            rows = manifest.get("row_count")
+            if type(rows) is not int or not 1 <= rows <= MAX_GROUP_ROWS:
+                raise LakehouseError(f"Invalid V2 row count in manifest {key}")
+            data = store.bounded_get(bucket, prefix + file, MAX_BATCH_BYTES)
+            batch_bytes = len(data) + len(manifest_bytes)
+            if group and (group_rows + rows > MAX_GROUP_ROWS or group_bytes + batch_bytes > MAX_GROUP_BYTES):
+                yield group
+                group = []
+                group_rows = group_bytes = 0
+            group.append((file, data, manifest_bytes))
+            group_rows += rows
+            group_bytes += batch_bytes
+            if len(group) == batch_limit or group_rows == MAX_GROUP_ROWS or group_bytes == MAX_GROUP_BYTES:
+                yield group
+                group = []
+                group_rows = group_bytes = 0
+    if group:
+        yield group
 
 
-def _ingest_landing(config, database, dataset, location, jar, limit, ack_dir):
+def _ingest_landing(config, database, dataset, location, jar, batch_limit, group_limit, ack_dir):
     store = ObjectStore(config)
     env = {**os.environ, "CATALOG_URI": str(config.catalog_uri), "CATALOG_WAREHOUSE": config.catalog_warehouse,
            "WAREHOUSE_ID": str(config.warehouse_id), "S3_ENDPOINT_URL": str(config.s3_endpoint_url),
@@ -105,11 +118,16 @@ def _ingest_landing(config, database, dataset, location, jar, limit, ack_dir):
            "S3_SECRET_ACCESS_KEY": config.s3_secret_access_key.get_secret_value(), "S3_RAW_BUCKET": config.s3_raw_bucket,
            "OPS_POSTGRES_DSN": config.ops_postgres_dsn.get_secret_value(),
            "CATALOG_TOKEN": config.catalog_token.get_secret_value() if config.catalog_token else ""}
-    with TemporaryDirectory(prefix="shoplake-v2-") as temporary:
-        manifests = _landing_batches(store, database, dataset, location, Path(temporary), limit)
-        if manifests:
+    groups = _landing_groups(store, database, dataset, location, batch_limit)
+    for group in islice(groups, group_limit):
+        with TemporaryDirectory(prefix="shoplake-v2-") as temporary:
             cmd = ["java", "-jar", str(jar), "ingest-v2", "--namespace", f"{config.schema_prefix}_bronze"]
-            for manifest in manifests:
+            for index, (filename, data, manifest_bytes) in enumerate(group):
+                batch_dir = Path(temporary) / str(index)
+                batch_dir.mkdir()
+                (batch_dir / filename).write_bytes(data)
+                manifest = batch_dir / "batch.manifest.json"
+                manifest.write_bytes(manifest_bytes)
                 cmd.extend(("--manifest", str(manifest)))
             subprocess.run(cmd, env=env, check=True)
     if ack_dir:
@@ -197,7 +215,7 @@ def _run_dbt(config, project, executable, macro, args):
     subprocess.run(command, env=env, check=True)
 
 
-def _transform(config, database, dataset_id, run_key, project, dbt):
+def _transform(config, database, dataset_id, run_key, project, dbt, checkpoint_window=25_000):
     dataset = database.execute("SELECT * FROM shoplake_v2.datasets WHERE dataset_id = %s", (dataset_id,)).fetchone()
     if dataset is None or dataset["warehouse_key"] != str(config.warehouse_id):
         raise LakehouseError("V2 dataset is outside the configured warehouse")
@@ -208,7 +226,7 @@ def _transform(config, database, dataset_id, run_key, project, dbt):
             if dataset["received_snapshot_rows"] != dataset["snapshot_row_count"]:
                 return {"stage": "AWAITING_SNAPSHOT", "received_rows": dataset["received_snapshot_rows"]}
             database.execute("SELECT shoplake_v2.mark_snapshot_ready(%s)", (dataset_id,))
-        database.execute("SELECT shoplake_v2.advance_contiguous(%s)", (dataset_id,))
+        database.execute("SELECT shoplake_v2.advance_contiguous(%s, %s)", (dataset_id, checkpoint_window))
     snapshot = previous["bronze_snapshot_id"] if previous else dataset["last_bronze_snapshot_id"]
     run = database.execute("SELECT * FROM shoplake_v2.open_run(%s, %s, %s, %s)",
                            (dataset_id, run_key, config.schema_prefix, snapshot)).fetchone()
@@ -322,9 +340,12 @@ def main(argv=None):
         command.add_argument("--run-key", required=True)
         command.add_argument("--project", type=Path, default=Path("dbt_v2"))
         command.add_argument("--dbt", default="dbt")
+        command.add_argument("--checkpoint-window", type=int, default=25_000,
+                             help="Target CDC window size (1 through 250000), preserving transaction boundaries")
     cycle.add_argument("--landing-prefix", required=True)
     cycle.add_argument("--jar", type=Path, default=Path("/app/v2.jar"))
-    cycle.add_argument("--batch-limit", type=int, default=2, choices=range(1, 5))
+    cycle.add_argument("--batch-limit", type=int, default=2, choices=range(1, 17))
+    cycle.add_argument("--group-limit", type=int, default=1, help="Maximum ingestion groups before applying the checkpoint")
     cycle.add_argument("--ack-dir", type=Path, default=os.environ.get("SHOPLAKE_V2_ACK_DIR"))
     maintenance = commands.add_parser("maintenance")
     maintenance.add_argument("--dataset", required=True)
@@ -337,6 +358,10 @@ def main(argv=None):
     clear = commands.add_parser("clear-stopped-writer", help="Release ownership after the old job and all its queries have terminated")
     clear.add_argument("--owner-token", type=UUID, required=True)
     args = parser.parse_args(argv)
+    if args.command in {"cycle", "transform"} and not 1 <= args.checkpoint_window <= 250_000:
+        parser.error("--checkpoint-window must be between 1 and 250000")
+    if args.command == "cycle" and args.group_limit < 1:
+        parser.error("--group-limit must be positive")
     config = load_config(env_file=args.env_file)
     warehouse = str(config.warehouse_id)
 
@@ -375,14 +400,16 @@ def main(argv=None):
                     in_flight = database.execute("""SELECT run_key, dataset_id, schema_prefix FROM shoplake_v2.pipeline_runs
                         WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone()
                     if in_flight is None:
-                        _ingest_landing(config, database, args.dataset, args.landing_prefix, args.jar, args.batch_limit, args.ack_dir)
+                        _ingest_landing(config, database, args.dataset, args.landing_prefix, args.jar,
+                                        args.batch_limit, args.group_limit, args.ack_dir)
                     elif in_flight["dataset_id"] == args.dataset and in_flight["schema_prefix"] == config.schema_prefix:
                         args.run_key = in_flight["run_key"]
                     else:
                         raise LakehouseError("Another dataset has an unfinished run in the V2 warehouse")
                 owner = _claim_writer(database, warehouse)
                 print(json.dumps({"warehouse": warehouse, "owner_token": str(owner)}), flush=True)
-                result = _transform(config, database, args.dataset, args.run_key, args.project, args.dbt)
+                result = _transform(config, database, args.dataset, args.run_key, args.project, args.dbt,
+                                    args.checkpoint_window)
                 _release_writer(database, warehouse, owner)
                 print(json.dumps(result), flush=True)
     return 0

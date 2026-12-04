@@ -23,7 +23,8 @@ RUN_KEY = "{{ (dag.dag_id ~ '|' ~ params.dataset ~ '|' ~ run_id) | v2_run_key }}
 LANDING_PATTERN = r"^s3://[a-z0-9][a-z0-9.-]*/[^?#]+/$"
 COMMAND = ["/usr/local/bin/python", "-m", "shoplake.v2_runtime"]
 CYCLE = ["cycle", "--dataset", "{{ params.dataset }}", "--landing-prefix", "{{ params.landing_prefix }}",
-         "--jar", "/app/v2.jar", "--batch-limit", "{{ params.batch_limit }}"]
+         "--jar", "/app/v2.jar", "--batch-limit", "{{ params.batch_limit }}",
+         "--group-limit", "{{ params.group_limit }}", "--checkpoint-window", "{{ params.checkpoint_window }}"]
 
 
 def run_key(identity):
@@ -38,7 +39,9 @@ def params_for(mode):
     if mode != "maintenance":
         params.update(
             landing_prefix=Param(LANDING_PREFIX, type="string", pattern=LANDING_PATTERN),
-            batch_limit=Param(2, type="integer", minimum=1, maximum=4),
+            batch_limit=Param(2, type="integer", minimum=1, maximum=16),
+            group_limit=Param(1, type="integer", minimum=1),
+            checkpoint_window=Param(25_000, type="integer", minimum=1, maximum=250_000),
         )
     if mode == "bootstrap":
         params.update(

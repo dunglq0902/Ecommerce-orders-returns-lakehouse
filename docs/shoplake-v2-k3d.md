@@ -45,7 +45,7 @@ python infra/scripts/render_v2_job.py cycle --dataset $dataset --schema-prefix $
   kubectl --context k3d-shoplake create -f -
 ```
 
-Để xem spec đã render mà chưa tạo Job, thay `create -f -` bằng `create --dry-run=server -f -`. Nếu lab dùng database control riêng, truyền `--ops-secret <secret-name>` với key `OPS_POSTGRES_DSN` cho tất cả Job của dataset. Worker có giới hạn 1 CPU và 1 GiB RAM. JVM dùng tối đa 35% memory limit làm heap và dbt chạy một thread. Trên lab Docker cấp khoảng 7,6 GiB, chạy Tiny theo từng Job nối tiếp. Dùng `--batch-limit` từ 1 đến 4 để điều chỉnh lượng nguồn mỗi lượt. Profile Standard cần phép đo tài nguyên riêng.
+Để xem spec đã render mà chưa tạo Job, thay `create -f -` bằng `create --dry-run=server -f -`. Nếu lab dùng database control riêng, truyền `--ops-secret <secret-name>` với key `OPS_POSTGRES_DSN` cho tất cả Job của dataset. Worker có giới hạn 1 CPU và 1 GiB RAM. JVM dùng tối đa 35% memory limit làm heap và dbt chạy một thread. Trên lab Docker cấp khoảng 7,6 GiB, chạy Tiny theo từng Job nối tiếp. `--batch-limit` điều chỉnh số manifest mỗi commit group. Mỗi group có tối đa 25.000 dòng và 64 MiB. `--group-limit` điều chỉnh số group trước khi chạy dbt. `--checkpoint-window` thay đổi kích thước cửa sổ CDC mục tiêu và giữ ranh giới transaction. Profile Standard cần phép đo tài nguyên riêng.
 
 ## Điều phối bằng Airflow
 
