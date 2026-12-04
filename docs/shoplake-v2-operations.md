@@ -12,6 +12,8 @@
 
 Khi mất kết nối giữa lúc append Iceberg, giữ nguyên batch, commit group và owner token. Đối soát snapshot theo giao thức trong tài liệu Java trước khi retry. Nếu PostgreSQL còn writer V2, xác minh pod hoặc tiến trình cũ đã dừng, truy vấn Trino đã kết thúc và commit Iceberg đã được đối soát. `clear-stopped-writer --owner-token <uuid>` chỉ giải phóng ownership của đúng lần ghi đó. Resume bằng run key cũ để giữ cửa sổ Bronze và các nhóm Gold đã lưu.
 
+Để dựng lại từ Raw, chạy `python -m shoplake.v2_runtime restore-landing --dataset <id> --destination s3://<bucket>/<replay-prefix>/` với cấu hình của nguồn. Lệnh kiểm tra checksum theo registry và phục hồi tên tệp mà manifest tham chiếu. Sau khi phục hồi đủ lô, bootstrap với cùng metadata snapshot trong một PostgreSQL control database và schema Iceberg riêng. Đối soát tại checkpoint cần phục hồi trước khi định tuyến báo cáo.
+
 Lệnh `maintenance --dataset <id> --metrics` xuất tiến độ nguồn, checkpoint và tuổi bản công bố để thu thập bằng Prometheus. `--compact` tối ưu tệp Gold dưới khóa writer. `--expire-after-days DAYS` yêu cầu tối thiểu 14 ngày và bỏ qua bảng khi snapshot của publication đang phục vụ nằm trong cửa sổ xóa. Bật expiration sau khi kiểm chứng bản sao lưu và quy trình khôi phục.
 
 Tạo backup k3d bằng `infra/scripts/backup_lab.py create --include-v2`. Backup giữ cả khóa V1 và V2, lưu dump PostgreSQL cùng ba bucket ứng dụng, rồi xác minh checksum. `restore-drill` xuất bản kiểm tra trên hai database mới và đối soát checkpoint và hash publication. Diễn tập failover đầu cuối cần khôi phục các object vào kho cô lập và đọc lại báo cáo đã công bố từ bản khôi phục.

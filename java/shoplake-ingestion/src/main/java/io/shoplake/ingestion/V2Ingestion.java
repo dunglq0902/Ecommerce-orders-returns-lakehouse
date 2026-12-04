@@ -26,8 +26,9 @@ public final class V2Ingestion {
             throw new IllegalArgumentException("--retry-uncommitted requires --recover-owner");
         }
         String fault = System.getenv("SHOPLAKE_V2_TEST_FAILURE");
+        String schemaPrefix = namespace.substring(0, namespace.length() - "_bronze".length());
 
-        try (var control = V2Control.open(selected.datasetId(), jdbcUrl, recoveryToken);
+        try (var control = V2Control.open(selected.datasetId(), schemaPrefix, jdbcUrl, recoveryToken);
              var raw = new V2RawStore();
              var catalog = LakekeeperCatalog.connect()) {
             validateBoundary(selected, control.dataset());

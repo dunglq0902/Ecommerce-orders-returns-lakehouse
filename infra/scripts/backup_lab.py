@@ -78,11 +78,15 @@ def backup(config, kubeconfig, output, include_v2=False):
                 raise ValueError("Complete the unfinished V2 publication before backup")
             v2_publications = [list(row.values()) for row in db.execute(LATEST_V2)]
         with ops.connect() as db:
-            if db.execute("SELECT count(*) n FROM ops.pipeline_runs WHERE status='RUNNING'").fetchone()["n"]:
+            has_v1 = db.execute("SELECT to_regclass('ops.pipeline_runs') IS NOT NULL AS ready").fetchone()["ready"]
+            if (has_v1 or not include_v2) and db.execute(
+                "SELECT count(*) n FROM ops.pipeline_runs WHERE status='RUNNING'"
+            ).fetchone()["n"]:
                 raise ValueError("Wait for every RUNNING owner to finish before backup")
+            ops_database = db.info.dbname
         before = inventory(store, buckets)
-        for database in ("catalog", "ops"):
-            path = output / (database + ".dump")
+        for name, database in (("catalog", "catalog"), ("ops", ops_database)):
+            path = output / (name + ".dump")
             with path.open("xb") as stream:
                 subprocess.run([*command, "pg_dump", "-U", "postgres", "-Fc", database], stdout=stream,
                                stderr=subprocess.PIPE, check=True)

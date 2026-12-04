@@ -82,6 +82,13 @@ BEGIN
     PERFORM shoplake_v2.complete_transform_stage('tiny', 'r1', 'GOLD_APPLIED', 11, 12);
     PERFORM shoplake_v2.publish_run('tiny', 'r1', 's3://reports/r1/manifest.json', manifest_hash);
 
+    BEGIN
+        PERFORM shoplake_v2.open_run('tiny', 'foreign_scope', 'v2_wrong', 6);
+        RAISE EXCEPTION 'Expected immutable scope check to fail' USING ERRCODE = 'assert_failure';
+    EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM <> 'V2 dataset is already assigned to schema prefix v2_tiny' THEN RAISE; END IF;
+    END;
+
     incremental := shoplake_v2.open_run('tiny', 'r2', 'v2_tiny', 6);
     IF incremental.w_start <> 100 OR incremental.w_end <> 104 THEN
         RAISE EXCEPTION 'Incremental run did not freeze the available CDC window';

@@ -34,10 +34,10 @@ final class V2Control implements AutoCloseable {
 
     record BatchIntent(Intent group, String checksum, int rows, String rawManifestUri) {}
 
-    static V2Control open(String datasetId, String jdbcUrl, UUID recoveryToken) throws SQLException {
+    static V2Control open(String datasetId, String schemaPrefix, String jdbcUrl, UUID recoveryToken) throws SQLException {
         Connection connection = connect(jdbcUrl);
         try {
-            return new V2Control(connection, datasetId, recoveryToken);
+            return new V2Control(connection, datasetId, schemaPrefix, recoveryToken);
         } catch (SQLException | RuntimeException failure) {
             try {
                 connection.close();
@@ -48,7 +48,7 @@ final class V2Control implements AutoCloseable {
         }
     }
 
-    private V2Control(Connection connection, String datasetId, UUID recoveryToken) throws SQLException {
+    private V2Control(Connection connection, String datasetId, String schemaPrefix, UUID recoveryToken) throws SQLException {
         db = connection;
         this.datasetId = datasetId;
         try (var statement = db.prepareStatement("""
@@ -73,6 +73,7 @@ final class V2Control implements AutoCloseable {
             }
         }
         owner = recoveryToken == null ? UUID.randomUUID() : recoveryToken;
+        db.setAutoCommit(false);
         if (recoveryToken == null) {
             try (var statement = db.prepareStatement("""
                     INSERT INTO shoplake_v2.writer_ownership (warehouse_key, owner_token)
@@ -84,10 +85,13 @@ final class V2Control implements AutoCloseable {
                     throw new IllegalStateException("A durable v2 writer claim already exists; recover its owner token");
                 }
             }
-            release = true;
         } else {
             assertOwner();
         }
+        bindSchemaPrefix(schemaPrefix);
+        db.commit();
+        db.setAutoCommit(true);
+        release = recoveryToken == null;
     }
 
     Dataset dataset() {
@@ -109,6 +113,15 @@ final class V2Control implements AutoCloseable {
                     throw new IllegalStateException("Durable writer token does not own this v2 warehouse");
                 }
             }
+        }
+    }
+
+    private void bindSchemaPrefix(String schemaPrefix) throws SQLException {
+        try (var statement = db.prepareStatement("SELECT shoplake_v2.bind_dataset_scope(?, ?, ?)")) {
+            statement.setString(1, datasetId);
+            statement.setString(2, dataset.warehouseKey());
+            statement.setString(3, schemaPrefix);
+            statement.execute();
         }
     }
 

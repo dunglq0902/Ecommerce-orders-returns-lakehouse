@@ -25,9 +25,39 @@ MAX_MANIFEST_BYTES = 64 * 1024
 
 
 def _confirmed_batches(database, dataset):
-    return database.execute("""SELECT b.batch_id, b.checksum FROM shoplake_v2.source_batches b
+    return database.execute("""SELECT b.batch_id, b.checksum, b.raw_manifest_uri FROM shoplake_v2.source_batches b
         JOIN shoplake_v2.commit_groups g USING (dataset_id, commit_group_id)
-        WHERE b.dataset_id = %s AND g.status = 'BRONZE_COMMITTED'""", (dataset,))
+        WHERE b.dataset_id = %s AND g.status = 'BRONZE_COMMITTED' ORDER BY b.batch_id""", (dataset,))
+
+
+def restore_landing(database, store, dataset, destination):
+    bucket, prefix = s3_location(destination)
+    prefix = prefix.rstrip("/") + "/"
+    restored = 0
+    for row in _confirmed_batches(database, dataset):
+        source_bucket, manifest_key = s3_location(row["raw_manifest_uri"])
+        folder, separator, basename = manifest_key.rpartition("/")
+        if not separator or not folder.startswith(f"v2/dataset_id={dataset}/") or basename != "manifest.json":
+            raise LakehouseError("Raw manifest is outside the registered V2 dataset")
+        manifest_bytes = store.bounded_get(source_bucket, manifest_key, MAX_MANIFEST_BYTES)
+        manifest = json.loads(manifest_bytes)
+        if not isinstance(manifest, dict):
+            raise LakehouseError("Raw manifest must be a JSON object")
+        filename = manifest.get("file_name", "")
+        if (manifest.get("dataset_id") != dataset or manifest.get("batch_id") != row["batch_id"]
+                or manifest.get("checksum") != row["checksum"]
+                or not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.jsonl", filename)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", row["batch_id"])):
+            raise LakehouseError("Raw manifest does not match the registered V2 batch")
+        data = store.bounded_get(source_bucket, f"{folder}/events.jsonl", MAX_BATCH_BYTES)
+        if sha256(data).hexdigest() != row["checksum"]:
+            raise LakehouseError("Raw data checksum does not match the registered V2 batch")
+        store.immutable_put(bucket, prefix + filename, data, "application/x-ndjson")
+        store.immutable_put(bucket, prefix + row["batch_id"] + ".manifest.json", manifest_bytes, "application/json")
+        restored += 1
+    if not restored:
+        raise LakehouseError("No confirmed Raw batches available for V2 landing restore")
+    return restored
 
 
 def _landing_batches(store, database, dataset, location, directory, limit):
@@ -114,7 +144,11 @@ def migrate(database, directory):
             database.execute("INSERT INTO public.shoplake_v2_schema_migrations VALUES (%s, %s)", (path.name, checksum))
 
 
-def initialize_dataset(database, warehouse, dataset, snapshot, watermark, snapshot_count):
+def _bind_dataset_scope(database, warehouse, dataset, schema_prefix):
+    database.execute("SELECT shoplake_v2.bind_dataset_scope(%s, %s, %s)", (dataset, warehouse, schema_prefix))
+
+
+def initialize_dataset(database, warehouse, dataset, schema_prefix, snapshot, watermark, snapshot_count):
     with database.transaction():
         database.execute("""INSERT INTO shoplake_v2.datasets (
             dataset_id, warehouse_key, snapshot_id, snapshot_high_watermark, snapshot_row_count
@@ -125,6 +159,7 @@ def initialize_dataset(database, warehouse, dataset, snapshot, watermark, snapsh
             warehouse, snapshot, watermark, snapshot_count
         ):
             raise LakehouseError("Dataset already exists with another warehouse, snapshot, watermark or row count")
+        _bind_dataset_scope(database, warehouse, dataset, schema_prefix)
 
 
 def _writer_lock(database, warehouse):
@@ -224,7 +259,8 @@ def _expire_snapshots(config, database, cursor, table, days):
 
 def _maintenance(config, database, dataset_id, compact, expire_days):
     dataset = database.execute("""SELECT * FROM shoplake_v2.datasets
-        WHERE dataset_id = %s AND warehouse_key = %s""", (dataset_id, str(config.warehouse_id))).fetchone()
+        WHERE dataset_id = %s AND warehouse_key = %s AND schema_prefix = %s""",
+        (dataset_id, str(config.warehouse_id), config.schema_prefix)).fetchone()
     if dataset is None:
         raise LakehouseError("No V2 dataset in the configured warehouse")
     publication = database.execute("""SELECT extract(epoch FROM clock_timestamp() - published_at)::bigint AS age_seconds
@@ -291,6 +327,9 @@ def main(argv=None):
     maintenance.add_argument("--compact", action="store_true")
     maintenance.add_argument("--expire-after-days", type=int, choices=range(14, 366), metavar="DAYS")
     maintenance.add_argument("--metrics", action="store_true")
+    restore = commands.add_parser("restore-landing", help="Stage confirmed Raw batches into an isolated replay prefix")
+    restore.add_argument("--dataset", required=True)
+    restore.add_argument("--destination", required=True)
     clear = commands.add_parser("clear-stopped-writer", help="Release ownership after the old job and all its queries have terminated")
     clear.add_argument("--owner-token", type=UUID, required=True)
     args = parser.parse_args(argv)
@@ -306,7 +345,16 @@ def main(argv=None):
         else:
             v2_identity(config.schema_prefix, args.dataset)
             if args.command == "init-dataset":
-                initialize_dataset(database, warehouse, args.dataset, args.snapshot_id, args.high_watermark, args.snapshot_rows)
+                initialize_dataset(database, warehouse, args.dataset, config.schema_prefix,
+                                   args.snapshot_id, args.high_watermark, args.snapshot_rows)
+            elif args.command == "restore-landing":
+                scope = database.execute("""SELECT 1 FROM shoplake_v2.datasets
+                    WHERE dataset_id = %s AND warehouse_key = %s AND schema_prefix = %s""",
+                    (args.dataset, warehouse, config.schema_prefix)).fetchone()
+                if scope is None:
+                    raise LakehouseError("V2 replay source is outside the configured warehouse and prefix")
+                count = restore_landing(database, ObjectStore(config), args.dataset, args.destination)
+                print(json.dumps({"restored_batches": count, "dataset_id": args.dataset}))
             elif args.command == "maintenance":
                 result = _maintenance(config, database, args.dataset, args.compact, args.expire_after_days)
                 if args.metrics:
@@ -318,6 +366,7 @@ def main(argv=None):
             else:
                 if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", args.run_key):
                     raise LakehouseError("Invalid V2 run key")
+                _bind_dataset_scope(database, warehouse, args.dataset, config.schema_prefix)
                 if args.command == "cycle":
                     in_flight = database.execute("""SELECT run_key, dataset_id, schema_prefix FROM shoplake_v2.pipeline_runs
                         WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone()
