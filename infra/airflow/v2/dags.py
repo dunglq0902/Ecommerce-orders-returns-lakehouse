@@ -17,6 +17,8 @@ NAMESPACE = os.environ.get("SHOPLAKE_NAMESPACE", "shoplake")
 DATASET = os.environ.get("SHOPLAKE_V2_DATASET", "shoplake-tiny-v2")
 SCHEMA_PREFIX = os.environ.get("SHOPLAKE_V2_SCHEMA_PREFIX", "v2_tiny")
 LANDING_PREFIX = os.environ.get("SHOPLAKE_V2_LANDING_PREFIX", "s3://raw/v2/landing/shoplake-tiny-v2/")
+OPS_SECRET = os.environ.get("SHOPLAKE_V2_OPS_SECRET")
+SPOOL_PVC = os.environ.get("SHOPLAKE_V2_SPOOL_PVC")
 RUN_KEY = "{{ (dag.dag_id ~ '|' ~ params.dataset ~ '|' ~ run_id) | v2_run_key }}"
 LANDING_PATTERN = r"^s3://[a-z0-9][a-z0-9.-]*/[^?#]+/$"
 COMMAND = ["/usr/local/bin/python", "-m", "shoplake.v2_runtime"]
@@ -51,6 +53,27 @@ def params_for(mode):
 
 
 def worker(task_id, arguments):
+    environment = [
+        k8s.V1EnvVar(name="SCHEMA_PREFIX", value="{{ params.schema_prefix }}"),
+        k8s.V1EnvVar(name="TRINO_SCHEMA", value="{{ params.schema_prefix }}_bronze"),
+    ]
+    if OPS_SECRET:
+        environment.append(k8s.V1EnvVar(
+            name="OPS_POSTGRES_DSN",
+            value_from=k8s.V1EnvVarSource(secret_key_ref=k8s.V1SecretKeySelector(
+                key="OPS_POSTGRES_DSN", name=OPS_SECRET,
+            )),
+        ))
+    pod_options = {}
+    if SPOOL_PVC and arguments[0] == "cycle":
+        environment.append(k8s.V1EnvVar(name="SHOPLAKE_V2_ACK_DIR", value="/spool/{{ params.dataset }}/acks"))
+        pod_options = {
+            "volumes": [k8s.V1Volume(name="source-spool", persistent_volume_claim=(
+                k8s.V1PersistentVolumeClaimVolumeSource(claim_name=SPOOL_PVC)
+            ))],
+            "volume_mounts": [k8s.V1VolumeMount(name="source-spool", mount_path="/spool")],
+            "security_context": k8s.V1PodSecurityContext(fs_group=10001),
+        }
     return KubernetesPodOperator(
         task_id=task_id, name=f"shoplake-v2-{task_id}", namespace=NAMESPACE,
         image=IMAGE, image_pull_policy="IfNotPresent", cmds=COMMAND, arguments=arguments,
@@ -59,8 +82,7 @@ def worker(task_id, arguments):
         startup_timeout_seconds=300, execution_timeout=timedelta(hours=2), pool="shoplake-v2",
         on_finish_action="delete_succeeded_pod",
         labels={"app": "shoplake-v2-worker", "shoplake-v2-run": RUN_KEY},
-        env_vars={"SCHEMA_PREFIX": "{{ params.schema_prefix }}",
-                  "TRINO_SCHEMA": "{{ params.schema_prefix }}_bronze"},
+        env_vars=environment,
         env_from=[
             k8s.V1EnvFromSource(config_map_ref=k8s.V1ConfigMapEnvSource(name="shoplake-config")),
             k8s.V1EnvFromSource(secret_ref=k8s.V1SecretEnvSource(name="shoplake-secrets")),
@@ -72,6 +94,7 @@ def worker(task_id, arguments):
         ),
         container_security_context={"runAsNonRoot": True, "runAsUser": 10001,
                                     "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
+        **pod_options,
     )
 
 

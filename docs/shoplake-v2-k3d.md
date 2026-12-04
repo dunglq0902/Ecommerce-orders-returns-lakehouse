@@ -45,7 +45,7 @@ python infra/scripts/render_v2_job.py cycle --dataset $dataset --schema-prefix $
   kubectl --context k3d-shoplake create -f -
 ```
 
-Để xem spec đã render mà chưa tạo Job, thay `create -f -` bằng `create --dry-run=server -f -`. Worker có giới hạn 1 CPU và 1 GiB RAM. JVM dùng tối đa 35% memory limit làm heap và dbt chạy một thread. Trên lab Docker cấp khoảng 7,6 GiB, chạy Tiny theo từng Job nối tiếp. Dùng `--batch-limit` từ 1 đến 4 để điều chỉnh lượng nguồn mỗi lượt. Profile Standard cần phép đo tài nguyên riêng.
+Để xem spec đã render mà chưa tạo Job, thay `create -f -` bằng `create --dry-run=server -f -`. Nếu lab dùng database control riêng, truyền `--ops-secret <secret-name>` với key `OPS_POSTGRES_DSN` cho tất cả Job của dataset. Worker có giới hạn 1 CPU và 1 GiB RAM. JVM dùng tối đa 35% memory limit làm heap và dbt chạy một thread. Trên lab Docker cấp khoảng 7,6 GiB, chạy Tiny theo từng Job nối tiếp. Dùng `--batch-limit` từ 1 đến 4 để điều chỉnh lượng nguồn mỗi lượt. Profile Standard cần phép đo tài nguyên riêng.
 
 ## Điều phối bằng Airflow
 
@@ -65,7 +65,9 @@ helm --kube-context k3d-shoplake -n shoplake upgrade airflow $airflowChart --ver
 | `shoplake_v2_replay` | Điền run key gốc và cùng scope để resume cửa sổ đã đóng băng. |
 | `shoplake_v2_maintenance` | Đọc trạng thái của dataset theo yêu cầu. |
 
-Các DAG mới được tạo ở trạng thái pause. Pool V2 giữ một worker slot cho bootstrap, incremental, replay và maintenance. PostgreSQL giữ ownership của warehouse xuyên suốt cycle. Job chạy trực tiếp trên Kubernetes có thể cạnh tranh với DAG nên thực hiện từng đường tại một thời điểm.
+Các DAG mới được tạo ở trạng thái pause. Pool V2 giữ một worker slot cho bootstrap, incremental, replay và maintenance. PostgreSQL giữ ownership của warehouse xuyên suốt cycle. Job chạy trực tiếp trên Kubernetes có thể cạnh tranh với DAG nên thực hiện từng đường tại một thời điểm. Khi dùng database control riêng, đặt `SHOPLAKE_V2_OPS_SECRET` trỏ đến cùng Secret đã truyền cho Job.
+
+Khi nguồn chạy với spool PVC, truyền `--spool-pvc <claim-name>` cho Job hoặc đặt `SHOPLAKE_V2_SPOOL_PVC` trong overlay với cùng claim. Container cycle mount claim tại `/spool` và chuyển ack ở `/spool/<dataset>/acks` cho producer. Với local-path PVC, đặt nguồn và worker trên node của volume.
 
 ## Kiểm tra DAG trong image
 

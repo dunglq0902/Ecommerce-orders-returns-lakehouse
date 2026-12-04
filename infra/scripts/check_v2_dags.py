@@ -1,5 +1,6 @@
 """Check the Airflow V2 image with the production parser and serializer."""
 
+import os
 from types import SimpleNamespace
 
 from airflow.models.dagbag import DagBag
@@ -20,6 +21,13 @@ def main():
         for task in dag.tasks:
             assert task.pool == "shoplake-v2" and task.retries == 0
             assert not task.automount_service_account_token
+            if os.environ.get("SHOPLAKE_V2_OPS_SECRET"):
+                dsn = next(variable for variable in task.env_vars if variable.name == "OPS_POSTGRES_DSN")
+                assert dsn.value_from.secret_key_ref.name == os.environ["SHOPLAKE_V2_OPS_SECRET"]
+            if os.environ.get("SHOPLAKE_V2_SPOOL_PVC") and task.task_id == "cycle":
+                assert task.volumes[0].persistent_volume_claim.claim_name == os.environ["SHOPLAKE_V2_SPOOL_PVC"]
+                ack = next(variable for variable in task.env_vars if variable.name == "SHOPLAKE_V2_ACK_DIR")
+                assert ack.value == "/spool/{{ params.dataset }}/acks"
     bootstrap = bag.dags["shoplake_v2_bootstrap"]
     assert bootstrap.get_task("register_snapshot").upstream_task_ids == {"migrate"}
     assert bootstrap.get_task("cycle").upstream_task_ids == {"register_snapshot"}

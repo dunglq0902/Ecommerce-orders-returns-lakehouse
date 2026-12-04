@@ -25,6 +25,14 @@ def render_job(args):
         {"secretRef": {"name": "shoplake-secrets"}},
         {"configMapRef": {"name": "shoplake-v2-worker"}},
     ]
+    environment = [
+        {"name": "SCHEMA_PREFIX", "value": args.schema_prefix},
+        {"name": "TRINO_SCHEMA", "value": f"{args.schema_prefix}_bronze"},
+    ]
+    if args.ops_secret:
+        environment.append({"name": "OPS_POSTGRES_DSN", "valueFrom": {
+            "secretKeyRef": {"name": args.ops_secret, "key": "OPS_POSTGRES_DSN"},
+        }})
 
     def container(name, arguments):
         return {
@@ -34,10 +42,7 @@ def render_job(args):
             "command": ["/usr/local/bin/python", "-m", "shoplake.v2_runtime"],
             "args": arguments,
             "envFrom": env_from,
-            "env": [
-                {"name": "SCHEMA_PREFIX", "value": args.schema_prefix},
-                {"name": "TRINO_SCHEMA", "value": f"{args.schema_prefix}_bronze"},
-            ],
+            "env": list(environment),
             "resources": {"requests": {"cpu": "100m", "memory": "256Mi", "ephemeral-storage": "256Mi"},
                           "limits": {"cpu": "1", "memory": "1Gi", "ephemeral-storage": "2Gi"}},
             "securityContext": {"runAsNonRoot": True, "runAsUser": 10001,
@@ -53,6 +58,13 @@ def render_job(args):
     }
     if args.node:
         pod["nodeSelector"] = {"kubernetes.io/hostname": args.node}
+    if args.spool_pvc:
+        pod["securityContext"] = {"fsGroup": 10001}
+        pod["volumes"] = [{"name": "source-spool", "persistentVolumeClaim": {"claimName": args.spool_pvc}}]
+        pod["containers"][0]["volumeMounts"] = [{"name": "source-spool", "mountPath": "/spool"}]
+        pod["containers"][0]["env"].append({
+            "name": "SHOPLAKE_V2_ACK_DIR", "value": f"/spool/{args.dataset}/acks",
+        })
     if args.command == "bootstrap":
         pod["initContainers"] = [
             container("migrate", ["migrate"]),
@@ -83,6 +95,8 @@ def main():
         job.add_argument("--batch-limit", type=int, choices=range(1, 5), default=2)
         job.add_argument("--namespace", default="shoplake")
         job.add_argument("--image", default="shoplake-v2-worker:0.1.0")
+        job.add_argument("--ops-secret", help="Secret with OPS_POSTGRES_DSN for a separate control database.")
+        job.add_argument("--spool-pvc", help="Shared source-spool PVC for durable writer acknowledgements.")
         job.add_argument("--node")
         if mode == "bootstrap":
             job.add_argument("--snapshot-id", required=True)

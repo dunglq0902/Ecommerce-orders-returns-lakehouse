@@ -12,3 +12,7 @@ env:
     value: "v2_tiny"
   - name: SHOPLAKE_V2_LANDING_PREFIX
     value: "s3://raw/v2/landing/shoplake-tiny-v2/"
+  - name: SHOPLAKE_V2_OPS_SECRET
+    value: ""
+  - name: SHOPLAKE_V2_SPOOL_PVC
+    value: ""
