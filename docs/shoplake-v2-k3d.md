@@ -76,3 +76,28 @@ $check = (Resolve-Path infra/scripts/check_v2_dags.py).Path
 docker run --rm -v "${check}:/tmp/check_v2_dags.py:ro" --entrypoint python `
   shoplake-v2-airflow:2.11.2 /tmp/check_v2_dags.py
 ```
+
+## Nghiệm thu publication Tiny
+
+Chạy `infra/scripts/v2_k3d_publication_smoke.py` với image V2 có trong k3d, database control riêng qua `--ops-secret` và dataset, schema, landing prefix riêng. Job kiểm tra `S01`, giao `C102` khi `C101` còn thiếu, sau đó bù `C101`. Reader xác minh manifest và checksum của cả hai CSV ở từng bước. Replay run bootstrap và run incremental phải giữ nguyên bản công bố cuối.
+
+```powershell
+python infra/scripts/v2_k3d_publication_smoke.py --image shoplake-v2-worker:0.1.0 `
+  --dataset shoplake-v2-publication-check --schema-prefix v2_publication_check `
+  --landing s3://raw/v2/landing/publication-check/ --ops-secret shoplake-v2-test-ops `
+  --run-prefix publication_check
+```
+
+Để diễn tập khôi phục, `--resume-gold` dùng batch `S01` đã nạp và cửa sổ Tiny giữ ở `GOLD_APPLIED` tại W=100. Trước khi chạy, xác minh Pod cũ đã dừng, không còn truy vấn Trino hoặc commit chưa xác định và giải phóng đúng owner token bằng runtime. Dùng cùng dataset, schema, landing prefix và phần đầu run key cũ. Job xác minh hai snapshot Gold đã chốt vẫn giữ nguyên sau khi công bố.
+
+### Kết quả trên k3d ngày 04/12/2026
+
+Job `v2-r5-tiny-6c11845c8f` hoàn tất trong 82 giây trên `k3d-shoplake-agent-1`. Image `shoplake-v2-worker:r5-recovery` có ID `sha256:96c8781e1ee56de873259e87a2bbaaa7c5829c78c19e43b1b2933c61b4ade8a2` và chứa bản sửa đọc lại CSV từ SeaweedFS. Job khôi phục run `r5_boot` ở `GOLD_APPLIED` sau khi xác minh Pod cũ đã dừng, kiểm tra Trino rồi giải phóng đúng owner token. Hai snapshot Gold đã chốt trước lỗi vẫn giữ nguyên khi publication W=100 thành công.
+
+| Lượt giao | Runtime | W công bố | Doanh số thuần trong daily và product |
+|---|---|---:|---:|
+| `S01` | `PUBLISHED` | 100 | 250.000 VND |
+| `C102` | `NO_CHANGES` | 100 | 250.000 VND |
+| `C101` | `PUBLISHED` | 102 | 150.000 VND |
+
+Reader đọc cùng bản công bố W=102 sau khi replay `r5_boot` và `r5_refund`. Kết quả giữ nguyên manifest, checksum và snapshot IDs. Trino đọc sáu dòng Bronze trong ba snapshot và PostgreSQL còn 0 owner. Airflow đã parse và serialize bốn DAG V2 cùng hai DAG V1, kể cả khi cấu hình Secret riêng và PVC spool. Luồng publication chạy trong Kubernetes Job của lab.

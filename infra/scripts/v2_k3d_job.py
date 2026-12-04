@@ -15,7 +15,7 @@ def add_job_options(parser, default_image=None):
     parser.add_argument("--timeout", type=int, default=1200)
 
 
-def launch_job(args, prefix, script, worker_args=()):
+def launch_job(args, prefix, script, worker_args=(), *, environment=(), memory_limit="768Mi"):
     command = ["kubectl", "--context", args.context, "-n", args.namespace]
     name = f"{prefix}-{uuid4().hex[:10]}"
     node_selector = {"kubernetes.io/hostname": args.node} if args.node else {}
@@ -28,8 +28,9 @@ def launch_job(args, prefix, script, worker_args=()):
                     "--worker", name, *worker_args],
         "envFrom": [{"configMapRef": {"name": "shoplake-config"}},
                     {"secretRef": {"name": "shoplake-secrets"}}],
+        "env": list(environment),
         "resources": {"requests": {"cpu": "100m", "memory": "256Mi"},
-                      "limits": {"cpu": "1", "memory": "768Mi"}},
+                      "limits": {"cpu": "1", "memory": memory_limit}},
         "securityContext": {"runAsNonRoot": True, "runAsUser": 10001,
                             "allowPrivilegeEscalation": False,
                             "capabilities": {"drop": ["ALL"]}},
