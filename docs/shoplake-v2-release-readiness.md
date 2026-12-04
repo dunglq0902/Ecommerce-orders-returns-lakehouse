@@ -10,7 +10,7 @@
 | R3 · Nguồn V2 | Standard sinh 5.110.000 dòng snapshot và 5.000.000 dòng CDC. Sinh lại với cùng seed khớp checksum của 405 tệp JSONL và byte của toàn bộ manifest. Tiny đã kiểm chứng producer restart trên SeaweedFS. [Nghiệm thu nguồn](shoplake-v2-source-validation.md) |
 | R4 · Recovery ingestion | Mô phỏng gián đoạn trước và sau commit trên k3d. Sáu event duy nhất, sáu object Raw khớp từng byte, checkpoint 100 → 100 → 102, replay giữ nguyên snapshot. [Kết quả recovery](shoplake-v2-r4-recovery.md) |
 | R5 · Kubernetes và Airflow | Job k3d `v2-r5-tiny-6c11845c8f` kiểm chứng S01 → C102 → C101 → replay và reader đọc được đúng publication tại W102. Image worker, cấu hình và bốn DAG đã có. [Triển khai k3d](shoplake-v2-k3d.md) |
-| R6 · Quan sát và khôi phục | Khôi phục PostgreSQL và sáu object Raw đã qua. Diễn tập bên dưới cũng đọc lại publication k3d W102 từ database khôi phục và archive ba object rồi đối chiếu cả hai báo cáo với SQLite oracle. Nghiệm thu failover Iceberg, catalog, object storage và dashboard trên môi trường khôi phục riêng còn mở. [Recovery](shoplake-v2-r4-recovery.md#restore-the-control-database-and-raw-objects) |
+| R6 · Quan sát và khôi phục | Khôi phục PostgreSQL và sáu object Raw đã qua. Diễn tập bên dưới đối chiếu publication W102 khôi phục với SQLite oracle. Một lượt khác dựng lại Silver và Gold từ Raw trong database và namespace mới, rồi kiểm tra con trỏ giữ nguyên qua compaction. Nghiệm thu failover toàn bộ môi trường còn mở. [Recovery](shoplake-v2-r4-recovery.md#restore-the-control-database-and-raw-objects) |
 | R7 · Benchmark và cutover | Kiểm thử chuyển dashboard cục bộ đã qua. Cổng phát hành còn cần đối soát Standard, số đo normal và peak theo ngưỡng đề xuất, cùng diễn tập khôi phục từ backup của môi trường triển khai. [Quy trình benchmark](shoplake-v2-operations.md#nghiệm-thu-r7) |
 
 ## Chạy shadow và rollback cục bộ
@@ -54,3 +54,17 @@ Ngày 04/12/2026, diễn tập có hai lượt. Lượt đầu dùng CSV fixture
 | Doanh số gộp, hoàn và thuần | 250.000 VND · 100.000 VND · 150.000 VND |
 
 Nghiệm thu phục hồi toàn bộ dịch vụ cần dựng warehouse, catalog và object storage từ backup, sau đó đọc lại publication trong môi trường đó.
+
+## Dựng lại Tiny từ Raw
+
+Image `shoplake-v2-worker:integrated-667fd3b` chạy migration ràng buộc dataset với prefix và phục hồi ba batch đã xác nhận sang landing prefix riêng. Hai Job sau dựng Bronze, Silver và Gold trong database `shoplake_replay_667fd3b`, prefix `v2_replay_667fd3b`. Hai lượt công bố lần lượt ở W=100 và W=102. Registry có đúng sáu event và không còn writer owner sau khi chạy.
+
+| Job k3d | Kết quả |
+|---|---|
+| `shoplake-v2-restore-landing-2xgts` | Phục hồi ba batch từ Raw |
+| `shoplake-v2-bootstrap-qb7t9` | Dựng mới và công bố W=100 |
+| `shoplake-v2-cycle-zmgl2` | Công bố W=102 từ CDC cùng bộ nguồn |
+| `shoplake-v2-replay-verify-pzbm4` | Cả hai báo cáo có doanh thu thuần 150.000 VND. Compaction giữ đúng publication và hai snapshot đã ghim. |
+| `shoplake-v2-lag-smoke-tkljv` | Công cụ đo đọc đủ hai event CDC, backlog bằng 0. p95 từ lúc manifest landing đến publication là 93,258 giây trong lượt Tiny. |
+
+Lượt đo Tiny kiểm chứng đường thu thập số liệu. Các bài tải normal và peak vẫn dùng tốc độ và thời lượng của quy trình R7.
