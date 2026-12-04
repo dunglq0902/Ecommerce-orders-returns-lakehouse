@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.StreamSupport;
 import org.apache.iceberg.inmemory.InMemoryCatalog;
 import org.apache.iceberg.inmemory.InMemoryFileIO;
 import org.junit.jupiter.api.Test;
@@ -26,8 +27,11 @@ class V2IngestionTest {
         var reader = new V2BatchReader();
         var snapshot = reader.read(FIXTURES.resolve("S01.manifest.json"));
         var event = snapshot.events().getFirst();
-        var vectors = V1BatchReader.JSON.readTree(Path.of("../../contracts/canonical-vectors.json").toFile());
-        assertEquals(vectors.get(1).get("sha256").textValue(), event.payloadHash());
+        var vectors = BatchSupport.JSON.readTree(Path.of("../../contracts/canonical-vectors.json").toFile());
+        var vector = StreamSupport.stream(vectors.spliterator(), false)
+                .filter(candidate -> candidate.get("event").get("event_id").textValue().equals(event.eventId()))
+                .findFirst().orElseThrow();
+        assertEquals(vector.get("sha256").textValue(), event.payloadHash());
         assertEquals(100L, snapshot.manifest().highWatermark());
         assertEquals(1L, event.snapshotSequence());
         var late = reader.read(FIXTURES.resolve("C101.manifest.json")).events().getFirst();
@@ -53,19 +57,19 @@ class V2IngestionTest {
 
     @Test
     void validatesManifestBoundsAndRejectsPositionsWithoutIntegralTokens() throws Exception {
-        var originalManifest = (com.fasterxml.jackson.databind.node.ObjectNode) V1BatchReader.JSON.readTree(
+        var originalManifest = (com.fasterxml.jackson.databind.node.ObjectNode) BatchSupport.JSON.readTree(
                 FIXTURES.resolve("C102.manifest.json").toFile());
         byte[] invalidData = Files.readString(FIXTURES.resolve("C102.jsonl"))
                 .replace("\"source_position\":102", "\"source_position\":102.0").getBytes(StandardCharsets.UTF_8);
         Files.write(input.resolve("C102.jsonl"), invalidData);
-        originalManifest.put("checksum", V1BatchReader.sha256(invalidData));
+        originalManifest.put("checksum", BatchSupport.sha256(invalidData));
         Path manifest = input.resolve("C102.manifest.json");
         Files.writeString(manifest, originalManifest.toString());
         assertTrue(assertThrows(IllegalArgumentException.class, () -> new V2BatchReader().read(manifest))
                 .getMessage().contains("source_position"));
         byte[] correctData = Files.readAllBytes(FIXTURES.resolve("C102.jsonl"));
         Files.write(input.resolve("C102.jsonl"), correctData);
-        originalManifest.put("checksum", V1BatchReader.sha256(correctData));
+        originalManifest.put("checksum", BatchSupport.sha256(correctData));
         originalManifest.put("last_source_position", 103);
         Files.writeString(manifest, originalManifest.toString());
         assertTrue(assertThrows(IllegalArgumentException.class, () -> new V2BatchReader().read(manifest))

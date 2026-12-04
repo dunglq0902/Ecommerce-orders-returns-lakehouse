@@ -1,9 +1,0 @@
-version: 2
-sources:
-  - name: bronze
-    description: Append-only occurrences; conflicts must be tested before deduplication.
-    database: "{{ env_var('TRINO_CATALOG', 'lakehouse') }}"
-    schema: "{{ var('bronze_schema', var('schema_prefix', env_var('SCHEMA_PREFIX', 'dev')) ~ '_bronze') }}"
-    tables:
-      - name: events
-        description: One occurrence per immutable batch_id and 1-based source_row.

@@ -1,9 +1,9 @@
 airflowVersion: "2.11.2"
-defaultAirflowRepository: shoplake-airflow
+defaultAirflowRepository: shoplake-v2-airflow
 defaultAirflowTag: "2.11.2"
 images:
   airflow:
-    repository: shoplake-airflow
+    repository: shoplake-v2-airflow
     tag: "2.11.2"
     pullPolicy: IfNotPresent
 # The chart's scheduler, webserver and DAG processor share one local-path RWO claim.

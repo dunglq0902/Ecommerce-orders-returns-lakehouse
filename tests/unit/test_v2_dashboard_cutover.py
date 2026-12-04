@@ -1,4 +1,4 @@
-"""Exercise actual V1/V2 report readers and the local Streamlit cutover route."""
+"""Exercise the V2 report reader through the Streamlit dashboard."""
 
 from contextlib import closing
 from datetime import datetime, timezone
@@ -64,20 +64,8 @@ def _with_rates(row):
     return row
 
 
-def test_shadow_cutover_rejects_bad_pointer_and_rolls_back_locally(monkeypatch):
+def test_dashboard_tracks_the_verified_publication(monkeypatch):
     store = FixtureStore()
-    baseline = json.loads((FIXTURES / "expected.json").read_text(encoding="utf-8"))
-    legacy_row = {**baseline["tiny"]["B03"], "order_created_date": baseline["order_created_date"]}
-    legacy_products = [
-        {**baseline["product_final"][product_id], "product_id": product_id, "category": category,
-         "order_created_date": baseline["order_created_date"], "completed_order_count": 1,
-         "returned_order_count": returned, "sold_quantity": sold, "returned_quantity": returned}
-        for product_id, category, sold, returned in (("P1", "A", 2, 1), ("P2", "B", 1, 0))
-    ]
-    legacy_key, legacy_hash = store.add("legacy", "v1-pinned", [legacy_row], legacy_products)
-    store.objects["legacy/latest.json"] = json_bytes({"run_id": "v1-pinned", "manifest_key": legacy_key,
-                                                     "manifest_sha256": legacy_hash,
-                                                     "published_at": PUBLISHED_AT.isoformat()})
     expected = json.loads((FIXTURES / "v2/expected.json").read_text(encoding="utf-8"))
     windows = {}
     for step in (expected["delivery_steps"][0], expected["delivery_steps"][-1]):
@@ -121,17 +109,15 @@ def test_shadow_cutover_rejects_bad_pointer_and_rolls_back_locally(monkeypatch):
 
     monkeypatch.setattr(v2_reports, "postgres_connect", read_connection)
     monkeypatch.setattr(config, "load_config", lambda **_: SimpleNamespace(
-        s3_reports_bucket="reports", schema_prefix=os.environ["SCHEMA_PREFIX"], warehouse_id="warehouse"))
+        s3_reports_bucket="reports", schema_prefix=os.environ["SCHEMA_PREFIX"], warehouse_id="warehouse",
+        shoplake_v2_dataset_id=os.environ["SHOPLAKE_V2_DATASET_ID"],
+        shoplake_v2_read_dsn=SimpleNamespace(get_secret_value=lambda: os.environ["SHOPLAKE_V2_READ_DSN"])))
     monkeypatch.setattr(object_store, "ObjectStore", lambda _: store)
 
-    def display(prefix, dataset=None):
-        monkeypatch.setenv("SCHEMA_PREFIX", prefix)
-        if dataset:
-            monkeypatch.setenv("SHOPLAKE_V2_DATASET_ID", dataset)
-            monkeypatch.setenv("SHOPLAKE_V2_READ_DSN", "isolated-read-only")
-        else:
-            monkeypatch.delenv("SHOPLAKE_V2_DATASET_ID", raising=False)
-            monkeypatch.delenv("SHOPLAKE_V2_READ_DSN", raising=False)
+    def display(dataset):
+        monkeypatch.setenv("SCHEMA_PREFIX", "v2_shadow")
+        monkeypatch.setenv("SHOPLAKE_V2_DATASET_ID", dataset)
+        monkeypatch.setenv("SHOPLAKE_V2_READ_DSN", "isolated-read-only")
         st.cache_resource.clear()
         app = AppTest.from_file(str(ROOT / "dashboard/app.py"), default_timeout=30).run()
         assert not app.exception
@@ -143,24 +129,15 @@ def test_shadow_cutover_rejects_bad_pointer_and_rolls_back_locally(monkeypatch):
         assert any(f"Run: {run} ·" in caption.value for caption in app.caption)
 
     try:
-        legacy_metrics = ["150.000 ₫", "3", "33.33%", "50.00%"]
-        legacy = display("legacy")
-        assert_metrics(legacy, "v1-pinned", legacy_metrics)
-        assert legacy.selectbox[0].options == ["Tất cả", "P1", "P2"]
-        assert control.reads == 0
-
         dataset = expected["dataset_id"]
-        assert_metrics(display("v2_shadow", dataset), "v2_w100", ["250.000 ₫", "1", "0.00%", "0.00%"])
+        assert_metrics(display(dataset), "v2_w100", ["250.000 ₫", "1", "0.00%", "0.00%"])
         control.row = windows[102]
-        assert_metrics(display("v2_shadow", dataset), "v2_w102", ["150.000 ₫", "1", "0.00%", "100.00%"])
+        assert_metrics(display(dataset), "v2_w102", ["150.000 ₫", "1", "0.00%", "100.00%"])
         control.row = {**windows[102], "product_snapshot_id": 999}
-        invalid = display("v2_shadow", dataset)
+        invalid = display(dataset)
         assert not invalid.metric
         assert any("published checkpoint and snapshots" in error.value for error in invalid.error)
 
-        rollback = display("legacy")
-        assert_metrics(rollback, "v1-pinned", legacy_metrics)
-        assert rollback.selectbox[0].options == legacy.selectbox[0].options
         assert control.reads == 3
         assert store.objects == original
     finally:

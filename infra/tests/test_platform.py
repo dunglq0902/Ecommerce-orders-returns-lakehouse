@@ -1,5 +1,4 @@
 """Offline checks for deployment wiring; these do not prove running services."""
-import ast
 import importlib.util
 import json
 from pathlib import Path
@@ -68,22 +67,6 @@ def test_kubernetes_persistence_rbac_and_pinned_images():
     role = by_name["Role", "shoplake-pod-operator"]
     assert "*" not in json.dumps(role["rules"])
     assert by_name["RoleBinding", "shoplake-pod-operator"]["subjects"][0]["name"] == "shoplake-airflow"
-
-
-def test_dag_has_failure_fencing_and_no_premature_success():
-    path = ROOT / "dags/shoplake_factory.py"
-    tree = ast.parse(path.read_text())
-    source = path.read_text()
-    assert "ingest >> transform >> publish" in source
-    assert 'pool="shoplake"' in source
-    assert 'skip_on_exit_code=99' in source
-    assert '"Pending", "Running", "Unknown"' in source
-    assert 'arguments=["ops", "fail", "--run-id", RUN_ID]' in source
-    assert "fail >> failed_run()" in source
-    assert "ops succeed" not in source
-    # The factory may construct Airflow objects but never connects at import time.
-    top_level_calls = [node for node in tree.body if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)]
-    assert not top_level_calls
 
 
 def test_bootstrap_rejects_env_interpolation(tmp_path):

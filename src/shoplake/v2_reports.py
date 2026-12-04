@@ -115,10 +115,9 @@ def export_v2(config, store, run):
     if run["schema_prefix"] != config.schema_prefix or run["stage"] != "GOLD_APPLIED":
         raise QualityError("V2 report requires verified Gold in the configured schema")
     run_id = run["run_key"]
-    manifest_key = Reports(config, store, None).manifest_key(run_id)
+    manifest_key = Reports(config, store).manifest_key(run_id)
     folder = manifest_key.rsplit("/", 1)[0]
-    # Keep the CSV format version shared with v1 readers. The V2 data protocol
-    # is identified separately and the database owns the only V2 latest pointer.
+    # The CSV format version is distinct from the lakehouse data protocol version.
     manifest = {
         "schema_version": 1, "data_protocol_version": 2,
         "warehouse_id": str(config.warehouse_id), "schema_prefix": config.schema_prefix,
@@ -145,7 +144,7 @@ def read_v2_report(config, store, dataset_id, read_dsn):
     if row is None:
         raise LakehouseError("No V2 report has been published for this dataset")
 
-    reports = Reports(config, store, None)
+    reports = Reports(config, store)
     manifest_key = reports.manifest_key(row["run_key"])
     expected_uri = f"s3://{config.s3_reports_bucket}/{manifest_key}"
     if row["manifest_uri"] != expected_uri:

@@ -34,7 +34,7 @@ class ConfigurationError(ValueError):
 
 
 class Config(BaseModel):
-    """Settings named by the T005 environment contract; use load_config to read."""
+    """Settings read from the application environment or an explicit file."""
 
     model_config = ConfigDict(
         alias_generator=str.upper,
@@ -46,7 +46,8 @@ class Config(BaseModel):
     environment: NonEmpty
     schema_prefix: Identifier
     warehouse_id: UUID
-    run_id: NonEmpty | None = None
+    shoplake_v2_dataset_id: NonEmpty | None = None
+    shoplake_v2_read_dsn: SecretStr | None = None
 
     s3_endpoint_url: AnyHttpUrl
     s3_region: NonEmpty
@@ -73,9 +74,8 @@ class Config(BaseModel):
     ops_postgres_dsn: SecretStr
     dbt_target: NonEmpty
     dbt_profiles_dir: Path
-    dbt_staging_materialization: Literal["view", "table"] = "view"
 
-    @field_validator("run_id", "catalog_token", "catalog_credential", "trino_password", mode="before")
+    @field_validator("shoplake_v2_dataset_id", "shoplake_v2_read_dsn", "catalog_token", "catalog_credential", "trino_password", mode="before")
     @classmethod
     def blank_optional(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
@@ -120,9 +120,11 @@ class Config(BaseModel):
             IPv6Address(value)
         return value
 
-    @field_validator("ops_postgres_dsn")
+    @field_validator("ops_postgres_dsn", "shoplake_v2_read_dsn")
     @classmethod
-    def postgres_uri(cls, value: SecretStr) -> SecretStr:
+    def postgres_uri(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
         try:
             parsed = TypeAdapter(PostgresDsn).validate_python(value.get_secret_value())
         except ValidationError:

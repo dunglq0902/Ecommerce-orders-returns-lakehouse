@@ -22,9 +22,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PATH=/opt/java/openjdk/bin:/usr/local/bin:/opt/dbt/bin:$PATH \
     JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=35.0 \
     DBT_PROFILES_DIR=/app/dbt_v2 DBT_SEND_ANONYMOUS_USAGE_STATS=false
-COPY requirements-ingestion-linux-py312.lock /tmp/requirements.lock
+COPY requirements-runtime-linux-py312.lock /tmp/requirements.lock
 RUN /usr/local/bin/python -m pip install --no-cache-dir -r /tmp/requirements.lock
-COPY dbt/requirements-linux.lock /tmp/dbt-requirements.txt
+COPY dbt_v2/requirements-linux.lock /tmp/dbt-requirements.txt
 RUN /usr/local/bin/python -m venv /opt/dbt \
     && /opt/dbt/bin/pip install --no-cache-dir -r /tmp/dbt-requirements.txt \
     && /opt/dbt/bin/pip check
@@ -34,7 +34,7 @@ COPY --from=java /build/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.ja
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY dbt_v2 ./dbt_v2
-COPY dbt/profiles.yml.example ./dbt_v2/profiles.yml
+COPY dbt_v2/profiles.yml.example ./dbt_v2/profiles.yml
 COPY infra/postgres/migrations ./infra/postgres/migrations
 RUN /usr/local/bin/python -m pip install --no-cache-dir --no-deps . \
     && /usr/local/bin/python -m pip check \

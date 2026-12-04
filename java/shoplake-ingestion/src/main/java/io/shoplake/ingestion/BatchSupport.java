@@ -1,7 +1,5 @@
 package io.shoplake.ingestion;
 
-import static io.shoplake.ingestion.V1Batch.SOURCE_SYSTEM;
-
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.core.json.JsonWriteFeature;
@@ -22,7 +20,6 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -30,8 +27,11 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
-/** Evaluates the bounded V1 JSONL contract before an Iceberg append can begin. */
-public final class V1BatchReader {
+/** Evaluates the bounded V2 JSONL contract before an Iceberg append can begin. */
+final class BatchSupport {
+    static final String SOURCE_SYSTEM = "synthetic_shop";
+
+    private BatchSupport() {}
     static final int MANIFEST_LIMIT = 64 * 1024;
     static final int DATA_LIMIT = 32 * 1024 * 1024;
     static final int ROW_LIMIT = 25_000;
@@ -45,59 +45,7 @@ public final class V1BatchReader {
             .disable(JsonWriteFeature.WRITE_HEX_UPPER_CASE)
             .build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    private static final Set<String> MANIFEST_FIELDS =
-            Set.of("batch_id", "file_name", "checksum", "row_count", "received_at", "source_system");
-    private static final Set<String> EVENT_FIELDS = Set.of(
-            "event_id", "entity_type", "entity_id", "source_version", "schema_version", "occurred_at", "payload");
     private static final Set<String> PAYLOAD_FIELDS = Set.of("created_at", "updated_at", "deleted_at", "source_system");
-
-    public V1Batch read(Path manifestPath) throws IOException {
-        Path manifestFile = manifestPath.toRealPath();
-        V1Batch.Manifest manifest;
-        try {
-            manifest = manifest(JSON.readTree(utf8(readBounded(manifestFile, MANIFEST_LIMIT))));
-        } catch (IOException | IllegalArgumentException ex) {
-            throw new IllegalArgumentException(manifestFile + ": invalid manifest: " + ex.getMessage(), ex);
-        }
-        Path dataFile = manifestFile.getParent().resolve(manifest.fileName()).toRealPath();
-        require(dataFile.startsWith(manifestFile.getParent()), "file_name resolves outside manifest directory");
-        byte[] dataBytes = readBounded(dataFile, DATA_LIMIT);
-        require(sha256(dataBytes).equals(manifest.checksum()), dataFile + ": checksum mismatch");
-
-        String[] lines = utf8(dataBytes).split("\n", -1);
-        int lineCount = lines[lines.length - 1].isEmpty() ? lines.length - 1 : lines.length;
-        require(lineCount == manifest.rowCount(), dataFile + ": row_count mismatch");
-        var eventIds = new HashSet<String>();
-        var events = new ArrayList<V1Batch.Event>(lineCount);
-        for (int i = 0; i < lineCount; i++) {
-            try {
-                V1Batch.Event event = event(JSON.readTree(lines[i]));
-                require(eventIds.add(event.eventId()), "duplicate event_id");
-                events.add(event);
-            } catch (IOException | IllegalArgumentException ex) {
-                throw new IllegalArgumentException(dataFile + ": line " + (i + 1) + ": " + ex.getMessage(), ex);
-            }
-        }
-        return new V1Batch(manifest, dataFile.toUri().toString(), events);
-    }
-
-    private static V1Batch.Manifest manifest(JsonNode value) {
-        require(value != null && value.isObject(), "expected a manifest object");
-        var manifest = (ObjectNode) value;
-        if (manifest.has("sha256") && !manifest.has("checksum")) {
-            manifest.set("checksum", manifest.remove("sha256"));
-        }
-        requireFields(manifest, MANIFEST_FIELDS);
-        String batchId = text(manifest, "batch_id");
-        require(BATCH_ID.matcher(batchId).matches(), "invalid batch_id");
-        String fileName = fileName(manifest);
-        String checksum = text(manifest, "checksum");
-        require(SHA_256.matcher(checksum).matches(), "invalid checksum");
-        require(SOURCE_SYSTEM.equals(text(manifest, "source_system")), "unsupported source_system");
-        return new V1Batch.Manifest(
-                batchId, fileName, checksum, (int) positive(manifest, "row_count", ROW_LIMIT),
-                timestamp(manifest, "received_at"));
-    }
 
     static String fileName(JsonNode manifest) {
         String fileName = text(manifest, "file_name");
@@ -112,42 +60,17 @@ public final class V1BatchReader {
         return fileName;
     }
 
-    private static V1Batch.Event event(JsonNode event) throws IOException {
-        requireFields(event, EVENT_FIELDS);
-        String entityType = text(event, "entity_type");
-        String entityId = text(event, "entity_id");
-        String eventId = text(event, "event_id");
-        long sourceVersion = positive(event, "source_version", Long.MAX_VALUE);
-        positive(event, "schema_version", 1);
-        Instant occurredAt = timestamp(event, "occurred_at");
-        JsonNode payload = event.get("payload");
-        validatePayload(entityType, entityId, payload, false);
-        ObjectNode identity = JSON.createObjectNode();
-        identity.put("entity_type", entityType);
-        identity.put("entity_id", entityId);
-        identity.put("source_version", sourceVersion);
-        identity.put("schema_version", 1);
-        identity.put("occurred_at", CANONICAL_TIME.format(occurredAt));
-        identity.set("payload", payload);
-        return new V1Batch.Event(eventId, entityType, entityId, sourceVersion, occurredAt,
-                canonicalJson(payload), sha256(canonicalJson(identity).getBytes(StandardCharsets.UTF_8)));
-    }
-
-    static void validatePayload(String entityType, String entityId, JsonNode value, boolean v2) {
+    static void validatePayload(String entityType, String entityId, JsonNode value) {
         Set<String> entityFields = switch (entityType) {
             case "product" -> Set.of("product_id", "product_name", "category", "list_price_vnd");
             case "customer" -> Set.of("customer_id", "name", "segment", "email", "phone", "address");
-            case "order" -> Set.of("order_id", "status", "completed_at");
+            case "order" -> Set.of("order_id", "customer_id", "status", "completed_at");
             case "order_item" -> Set.of("order_item_id", "order_id", "product_id", "quantity", "unit_price_vnd", "line_amount_vnd");
             case "return" -> Set.of("return_id", "order_id", "order_item_id", "status", "return_quantity", "refund_amount_vnd", "returned_at");
             default -> throw new IllegalArgumentException("unsupported entity_type");
         };
         var fields = new HashSet<>(PAYLOAD_FIELDS);
         fields.addAll(entityFields);
-        require(v2 || !entityType.equals("customer"), "unsupported entity_type");
-        if (v2 && entityType.equals("order")) {
-            fields.add("customer_id");
-        }
         requireFields(value, fields);
         var payload = (ObjectNode) value;
         require(entityId.equals(text(payload, entityType + "_id")), "entity_id must match the payload primary key");
@@ -172,9 +95,7 @@ public final class V1BatchReader {
                         "invalid customer segment");
             }
             case "order" -> {
-                if (v2) {
-                    text(payload, "customer_id");
-                }
+                text(payload, "customer_id");
                 String status = text(payload, "status");
                 require(Set.of("pending", "completed", "cancelled").contains(status), "invalid order status");
                 boolean completed = !payload.get("completed_at").isNull();
@@ -218,7 +139,7 @@ public final class V1BatchReader {
         try {
             Instant normalized = OffsetDateTime.parse(value).toInstant().truncatedTo(ChronoUnit.MICROS);
             int year = normalized.atOffset(java.time.ZoneOffset.UTC).getYear();
-            require(year >= 1 && year <= 9999, "timestamp outside V1 year range");
+            require(year >= 1 && year <= 9999, "timestamp outside the supported Gregorian year range");
             return normalized;
         } catch (java.time.DateTimeException ex) {
             throw new IllegalArgumentException(field + " must be an ISO-8601 timestamp with a timezone", ex);

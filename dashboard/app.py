@@ -6,8 +6,10 @@ from decimal import Decimal
 import streamlit as st
 
 from shoplake.config import load_config
+from shoplake.errors import LakehouseError
 from shoplake.object_store import ObjectStore
-from shoplake.reports import Reports, summarize, NULL
+from shoplake.reports import summarize, NULL
+from shoplake.v2_reports import read_v2_report
 
 st.set_page_config(page_title="Shoplake · Orders & returns", page_icon="🛍️", layout="wide")
 st.title("Đơn hàng & hoàn trả")
@@ -17,10 +19,10 @@ st.caption("Báo cáo đơn hàng và hoàn trả đã được kiểm tra, côn
 @st.cache_resource(ttl=60, max_entries=1)
 def read_report():
     config = load_config(env_file=os.environ.get("SHOPLAKE_ENV_FILE"))
-    if dataset_id := os.environ.get("SHOPLAKE_V2_DATASET_ID"):
-        from shoplake.v2_reports import read_v2_report
-        return read_v2_report(config, ObjectStore(config), dataset_id, os.environ["SHOPLAKE_V2_READ_DSN"])
-    return Reports(config, ObjectStore(config), None).latest()
+    if not config.shoplake_v2_dataset_id or not config.shoplake_v2_read_dsn:
+        raise LakehouseError("Cần cấu hình SHOPLAKE_V2_DATASET_ID và SHOPLAKE_V2_READ_DSN để đọc báo cáo.")
+    return read_v2_report(config, ObjectStore(config), config.shoplake_v2_dataset_id,
+                          config.shoplake_v2_read_dsn.get_secret_value())
 
 
 if st.button("Làm mới báo cáo"):
@@ -29,7 +31,6 @@ if st.button("Làm mới báo cáo"):
 try:
     report = read_report()
 except Exception as exc:
-    from shoplake.errors import LakehouseError
     message = str(exc) if isinstance(exc, LakehouseError) else "Không thể đọc báo cáo. Kiểm tra cấu hình và kết nối S3."
     st.error(message)
     st.stop()

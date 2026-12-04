@@ -175,7 +175,7 @@ public final class V2Ingestion {
     }
 
     private static String registryJson(V2CommitGroup group) throws IOException {
-        var rows = V1BatchReader.JSON.createArrayNode();
+        var rows = BatchSupport.JSON.createArrayNode();
         for (V2Batch batch : group.batches()) {
             for (V2Batch.Event event : batch.events()) {
                 var row = rows.addObject();
@@ -193,7 +193,7 @@ public final class V2Ingestion {
                 row.put("transaction_event_count", event.transactionEventCount());
             }
         }
-        return V1BatchReader.JSON.writeValueAsString(rows);
+        return BatchSupport.JSON.writeValueAsString(rows);
     }
 
     private static List<String> batchIds(List<V2Batch> batches) {

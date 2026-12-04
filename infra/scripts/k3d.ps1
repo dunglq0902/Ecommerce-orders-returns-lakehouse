@@ -22,8 +22,8 @@ switch ($Action) {
     "images" {
         $nodes = Invoke-Checked "kubectl" @("--context", $context, "get", "nodes", "-o", "jsonpath={.items[*].metadata.name}")
         if (-not $nodes) { throw "No nodes found in $context" }
-        foreach ($component in @("ingestion", "dbt", "dashboard", "airflow")) {
-            $tag = if ($component -eq "airflow") { "2.11.2" } else { "0.2.0" }
+        foreach ($component in @("v2-worker", "dashboard", "v2-airflow")) {
+            $tag = switch ($component) { "v2-airflow" { "2.11.2" } "v2-worker" { "0.1.0" } "dashboard" { "2.0.0" } }
             $imageName = "shoplake-${component}:$tag"
             Invoke-Checked "docker" @("build", "-f", (Join-Path $projectRoot "infra/docker/$component.Dockerfile"), "-t", $imageName, $projectRoot)
             $archive = Join-Path $env:TEMP ("shoplake-" + [guid]::NewGuid() + ".tar")
@@ -62,9 +62,10 @@ REVOKE CONNECT ON DATABASE airflow2 FROM PUBLIC;
         }
         Invoke-Checked "helm" @("upgrade", "--install", "airflow", $chart,
             "--version", "1.22.0", "--kube-context", $context, "-n", "shoplake",
-            "-f", (Join-Path $projectRoot "infra/airflow/values.yaml"), "--wait", "--timeout", "10m")
+            "-f", (Join-Path $projectRoot "infra/airflow/values.yaml"),
+            "-f", (Join-Path $projectRoot "infra/airflow/v2/values.yaml"), "--wait", "--timeout", "10m")
         Invoke-Checked "kubectl" ($kubeArgs + @("exec", "statefulset/airflow-scheduler", "-c", "scheduler", "--",
-            "airflow", "pools", "set", "shoplake", "1", "One warehouse writer across daily and replay DAGs"))
+            "airflow", "pools", "set", "shoplake-v2", "1", "One ShopLake V2 worker"))
     }
     "status" {
         Invoke-Checked "kubectl" ($kubeArgs + @("get", "pods,pvc,svc"))

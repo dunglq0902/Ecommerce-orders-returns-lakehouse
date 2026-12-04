@@ -60,7 +60,7 @@ def warehouse(tmp_path):
     cursor = trino.dbapi.connect(
         host="127.0.0.1", port=int(PORT), user="shoplake", catalog=catalog,
     ).cursor()
-    profile = (ROOT / "dbt/profiles.yml.example").read_text(encoding="utf-8")
+    profile = (ROOT / "dbt_v2/profiles.yml.example").read_text(encoding="utf-8")
     (tmp_path / "profiles.yml").write_text(profile, encoding="utf-8")
 
     def run_macro(name, *, expect_error=None, **arguments):

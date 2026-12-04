@@ -19,7 +19,7 @@ def valid_env() -> dict[str, str]:
         "ENVIRONMENT": "dev",
         "SCHEMA_PREFIX": "dev",
         "WAREHOUSE_ID": "00000000-0000-4000-8000-000000000001",
-        "RUN_ID": "",
+        "SHOPLAKE_V2_DATASET_ID": "",
         "S3_ENDPOINT_URL": "http://127.0.0.1:8333",
         "S3_REGION": "us-east-1",
         "S3_ACCESS_KEY_ID": "test-only-access-key",
@@ -57,7 +57,7 @@ def test_valid_configuration_is_typed_and_silent(valid_env, capsys):
     assert config.s3_endpoint_url.host == "127.0.0.1"
     assert config.catalog_uri.path == "/catalog"
     assert config.s3_secret_access_key.get_secret_value() == valid_env["S3_SECRET_ACCESS_KEY"]
-    assert config.run_id is config.catalog_token is config.catalog_credential is None
+    assert config.shoplake_v2_dataset_id is config.catalog_token is config.catalog_credential is None
     assert capsys.readouterr() == ("", "")
 
 
@@ -110,14 +110,14 @@ def test_invalid_required_types_and_values(valid_env, field, value):
 
 
 def test_optional_auth_missing_or_blank_and_exclusive(valid_env):
-    for field in ("RUN_ID", "CATALOG_TOKEN", "CATALOG_CREDENTIAL"):
+    for field in ("SHOPLAKE_V2_DATASET_ID", "CATALOG_TOKEN", "CATALOG_CREDENTIAL"):
         del valid_env[field]
     config = load_config(environ=valid_env)
-    assert config.run_id is config.catalog_token is config.catalog_credential is None
+    assert config.shoplake_v2_dataset_id is config.catalog_token is config.catalog_credential is None
 
-    valid_env.update(RUN_ID="  ", CATALOG_TOKEN="test-only-token", CATALOG_CREDENTIAL=" ")
+    valid_env.update(SHOPLAKE_V2_DATASET_ID="  ", CATALOG_TOKEN="test-only-token", CATALOG_CREDENTIAL=" ")
     config = load_config(environ=valid_env)
-    assert config.run_id is None and config.catalog_credential is None
+    assert config.shoplake_v2_dataset_id is None and config.catalog_credential is None
     assert config.catalog_token.get_secret_value() == "test-only-token"
 
     valid_env["CATALOG_CREDENTIAL"] = "test-client:test-only-client-secret"
@@ -152,13 +152,13 @@ def test_validation_traceback_does_not_leak_input(valid_env):
 
 def test_environment_overrides_file_without_mutating_sources(valid_env, tmp_path):
     path = write_env(tmp_path / ".env", valid_env)
-    overrides = {"TRINO_PORT": "8443", "RUN_ID": "retry-run-1", "OTHER_TOOL_KEY": "ignored"}
+    overrides = {"TRINO_PORT": "8443", "SHOPLAKE_V2_DATASET_ID": "test-dataset", "OTHER_TOOL_KEY": "ignored"}
     snapshot = overrides.copy()
     host_snapshot = dict(os.environ)
 
     config = load_config(env_file=path, environ=overrides)
 
-    assert config.trino_port == 8443 and config.run_id == "retry-run-1"
+    assert config.trino_port == 8443 and config.shoplake_v2_dataset_id == "test-dataset"
     assert overrides == snapshot and dict(os.environ) == host_snapshot
     assert "8443" not in path.read_text(encoding="utf-8")
 

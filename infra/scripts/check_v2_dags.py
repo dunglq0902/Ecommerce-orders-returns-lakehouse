@@ -13,7 +13,7 @@ def main():
     bag = DagBag("/opt/airflow/dags", include_examples=False)
     assert not bag.import_errors, bag.import_errors
     v2 = {"shoplake_v2_bootstrap", "shoplake_v2_incremental", "shoplake_v2_replay", "shoplake_v2_maintenance"}
-    assert v2 | {"shoplake_daily", "shoplake_replay"} <= set(bag.dags)
+    assert v2 == set(bag.dags)
     for name in v2:
         dag = bag.dags[name]
         assert dag.is_paused_upon_creation and dag.max_active_runs == 1
@@ -45,7 +45,7 @@ def main():
     template = env.from_string(replay.get_task("cycle").arguments[-1])
     assert template.render(params={"run_key": key}) == key
     assert bag.dags["shoplake_v2_maintenance"].get_task("check_health").arguments[0] == "maintenance"
-    print("PASS: all V2 DAGs parse and serialize with both v1 DAGs; bootstrap order, schedule and replay validated")
+    print("PASS: all V2 DAGs parse and serialize; bootstrap order, schedule and replay validated")
 
 
 if __name__ == "__main__":

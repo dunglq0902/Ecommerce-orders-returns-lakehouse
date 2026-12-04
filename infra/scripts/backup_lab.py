@@ -5,7 +5,6 @@ application buckets. Airflow history, credentials and live source producers are
 outside this backup. Stop producers first. Output must be a new private folder.
 """
 import argparse
-from contextlib import ExitStack
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -15,8 +14,9 @@ from datetime import datetime, timezone
 
 from shoplake.config import load_config
 from shoplake.object_store import ObjectStore
-from shoplake.ops import Ops
 from shoplake.v2_runtime import _writer_lock
+from psycopg import connect
+from psycopg.rows import dict_row
 
 
 LATEST_V2 = """SELECT dataset_id, source_checkpoint, manifest_hash
@@ -58,32 +58,22 @@ def kubectl_args(kubeconfig):
     return args
 
 
-def backup(config, kubeconfig, output, include_v2=False):
-    store, ops = ObjectStore(config), Ops(config)
+def backup(config, kubeconfig, output):
+    store = ObjectStore(config)
     output.mkdir(parents=True, exist_ok=False)
     buckets = [config.s3_raw_bucket, config.s3_lakehouse_bucket, config.s3_reports_bucket]
     command = [*kubectl_args(kubeconfig), "exec", "deployment/postgres", "--"]
     files = []
-    with ExitStack() as locks:
-        locks.enter_context(ops.lock())
-        v2_publications = None
-        if include_v2:
-            db = locks.enter_context(ops.connect())
-            warehouse = str(config.warehouse_id)
-            _writer_lock(db, warehouse)
-            if db.execute("SELECT 1 FROM shoplake_v2.writer_ownership WHERE warehouse_key = %s", (warehouse,)).fetchone():
-                raise ValueError("Recover or stop the active V2 writer before backup")
-            if db.execute("""SELECT 1 FROM shoplake_v2.pipeline_runs
-                WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone():
-                raise ValueError("Complete the unfinished V2 publication before backup")
-            v2_publications = [list(row.values()) for row in db.execute(LATEST_V2)]
-        with ops.connect() as db:
-            has_v1 = db.execute("SELECT to_regclass('ops.pipeline_runs') IS NOT NULL AS ready").fetchone()["ready"]
-            if (has_v1 or not include_v2) and db.execute(
-                "SELECT count(*) n FROM ops.pipeline_runs WHERE status='RUNNING'"
-            ).fetchone()["n"]:
-                raise ValueError("Wait for every RUNNING owner to finish before backup")
-            ops_database = db.info.dbname
+    with connect(config.ops_postgres_dsn.get_secret_value(), row_factory=dict_row) as db:
+        warehouse = str(config.warehouse_id)
+        _writer_lock(db, warehouse)
+        if db.execute("SELECT 1 FROM shoplake_v2.writer_ownership WHERE warehouse_key = %s", (warehouse,)).fetchone():
+            raise ValueError("Recover or stop the active writer before backup")
+        if db.execute("""SELECT 1 FROM shoplake_v2.pipeline_runs
+            WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone():
+            raise ValueError("Complete the unfinished publication before backup")
+        v2_publications = [list(row.values()) for row in db.execute(LATEST_V2)]
+        ops_database = db.info.dbname
         before = inventory(store, buckets)
         for name, database in (("catalog", "catalog"), ("ops", ops_database)):
             path = output / (name + ".dump")
@@ -114,8 +104,7 @@ def backup(config, kubeconfig, output, include_v2=False):
             raise ValueError("Bucket inventory changed during backup; stop external producers")
         manifest = {"created_at": datetime.now(timezone.utc).isoformat(), "warehouse_id": str(config.warehouse_id),
                     "scope": "catalog, ops and application buckets; excludes credentials and Airflow history", "files": files}
-        if v2_publications is not None:
-            manifest["v2_publications"] = v2_publications
+        manifest["v2_publications"] = v2_publications
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return verify(output)
 
@@ -159,7 +148,6 @@ def main():
     parser.add_argument("--env-file", type=Path, default=Path("infra/.runtime/host.env"))
     parser.add_argument("--kubeconfig", type=Path, help="Override the kubeconfig containing k3d-shoplake")
     parser.add_argument("--restore-prefix", default="restore_shoplake")
-    parser.add_argument("--include-v2", action="store_true", help="Fence V2 writers and record publication pointers")
     args = parser.parse_args()
     try:
         if args.operation == "verify":
@@ -167,7 +155,7 @@ def main():
         elif args.operation == "restore-drill":
             result = restore_drill(args.output, args.kubeconfig, args.restore_prefix)
         else:
-            result = backup(load_config(env_file=args.env_file), args.kubeconfig, args.output, args.include_v2)
+            result = backup(load_config(env_file=args.env_file), args.kubeconfig, args.output)
     except Exception as exc:
         print(json.dumps({"passed": False, "error_type": type(exc).__name__}))
         return 1

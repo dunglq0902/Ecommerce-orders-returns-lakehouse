@@ -11,12 +11,3 @@ class ConflictError(LakehouseError):
 
 class QualityError(LakehouseError):
     """Business validation failed; publication is forbidden."""
-
-
-class InjectedFailure(LakehouseError):
-    """Explicit failure injection for recovery tests."""
-
-
-def fail_at(actual: str, requested: str | None) -> None:
-    if actual == requested:
-        raise InjectedFailure(f"Injected failure at {actual}; retry with the same run ID")

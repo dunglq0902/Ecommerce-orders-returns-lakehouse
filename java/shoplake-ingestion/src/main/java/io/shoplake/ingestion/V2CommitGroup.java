@@ -14,7 +14,7 @@ public record V2CommitGroup(String datasetId, String groupId, String checksum, i
     private static final long MAX_BYTES = 64L * 1024 * 1024;
 
     public static V2CommitGroup read(List<Path> manifests) throws IOException {
-        V1BatchReader.require(!manifests.isEmpty() && manifests.size() <= MAX_BATCHES,
+        BatchSupport.require(!manifests.isEmpty() && manifests.size() <= MAX_BATCHES,
                 "Select between 1 and " + MAX_BATCHES + " manifests per commit");
         var reader = new V2BatchReader();
         var batches = new ArrayList<V2Batch>();
@@ -23,10 +23,10 @@ public record V2CommitGroup(String datasetId, String groupId, String checksum, i
         int rows = 0;
         for (Path path : manifests) {
             V2Batch batch = reader.read(path);
-            V1BatchReader.require(batchIds.add(batch.manifest().batchId()), "Duplicate batch_id in commit group");
+            BatchSupport.require(batchIds.add(batch.manifest().batchId()), "Duplicate batch_id in commit group");
             bytes += batch.dataBytes().length + batch.manifestBytes().length;
             rows += batch.manifest().rowCount();
-            V1BatchReader.require(bytes <= MAX_BYTES && rows <= MAX_ROWS,
+            BatchSupport.require(bytes <= MAX_BYTES && rows <= MAX_ROWS,
                     "Commit group exceeds the 64 MiB source byte or 25,000 row limit");
             batches.add(batch);
         }
@@ -41,13 +41,13 @@ public record V2CommitGroup(String datasetId, String groupId, String checksum, i
         var fingerprint = new StringBuilder(datasetId).append('\n');
         int rows = 0;
         for (V2Batch batch : batches) {
-            V1BatchReader.require(datasetId.equals(batch.manifest().datasetId()), "A commit group must use one dataset");
+            BatchSupport.require(datasetId.equals(batch.manifest().datasetId()), "A commit group must use one dataset");
             fingerprint.append(batch.manifest().batchId()).append('\t')
                     .append(batch.manifest().checksum()).append('\t')
-                    .append(V1BatchReader.sha256(batch.manifestBytes())).append('\n');
+                    .append(BatchSupport.sha256(batch.manifestBytes())).append('\n');
             rows += batch.manifest().rowCount();
         }
-        String checksum = V1BatchReader.sha256(fingerprint.toString().getBytes(StandardCharsets.UTF_8));
+        String checksum = BatchSupport.sha256(fingerprint.toString().getBytes(StandardCharsets.UTF_8));
         return new V2CommitGroup(datasetId, "cg-" + checksum, checksum, rows, batches);
     }
 }

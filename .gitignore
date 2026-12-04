@@ -29,6 +29,7 @@ htmlcov/
 /dbt/logs/
 /dbt/dbt_packages/
 /dbt/profiles.yml
+/dbt_v2/profiles.yml
 /dbt_v2/target/
 /dbt_v2/logs/
 /dbt_v2/dbt_packages/

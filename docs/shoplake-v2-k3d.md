@@ -4,7 +4,7 @@ V2 dùng các dịch vụ của namespace `shoplake`. Worker nhận endpoint t�
 
 ## Build image và chuẩn bị cụm
 
-Chạy PowerShell từ gốc repo. Cần cụm v1 đã bootstrap PostgreSQL, SeaweedFS, Lakekeeper và Trino, cùng Docker và `kubectl`.
+Chạy PowerShell từ gốc repo. Cần cụm đã bootstrap PostgreSQL, SeaweedFS, Lakekeeper và Trino, cùng Docker và `kubectl`.
 
 ```powershell
 k3d cluster start shoplake
@@ -14,7 +14,7 @@ k3d image import -c shoplake shoplake-v2-worker:0.1.0 shoplake-v2-airflow:2.11.2
 kubectl --context k3d-shoplake apply -f infra/k8s/v2/worker-config.yaml
 ```
 
-Nếu chưa có base `shoplake-airflow:2.11.2`, build từ `infra/docker/airflow.Dockerfile`. Image Airflow V2 bổ sung bốn DAG V2 vào image Airflow đã có hai DAG v1. Worker chứa Java CLI ở `/app/v2.jar`, dbt ở `/opt/dbt/bin/dbt`, project và profile ở `/app/dbt_v2`, và migration ở `/app/infra/postgres/migrations`.
+Image Airflow đóng gói bốn DAG ShopLake V2. Worker chứa Java CLI ở `/app/v2.jar`, dbt ở `/opt/dbt/bin/dbt`, project và profile ở `/app/dbt_v2`, và migration ở `/app/infra/postgres/migrations`.
 
 ## Bootstrap và incremental với Kubernetes Job
 
@@ -100,4 +100,4 @@ Job `v2-r5-tiny-6c11845c8f` hoàn tất trong 82 giây trên `k3d-shoplake-agent
 | `C102` | `NO_CHANGES` | 100 | 250.000 VND |
 | `C101` | `PUBLISHED` | 102 | 150.000 VND |
 
-Reader đọc cùng bản công bố W=102 sau khi replay `r5_boot` và `r5_refund`. Kết quả giữ nguyên manifest, checksum và snapshot IDs. Trino đọc sáu dòng Bronze trong ba snapshot và PostgreSQL còn 0 owner. Airflow đã parse và serialize bốn DAG V2 cùng hai DAG V1, kể cả khi cấu hình Secret riêng và PVC spool. Luồng publication chạy trong Kubernetes Job của lab.
+Reader đọc cùng bản công bố W=102 sau khi replay `r5_boot` và `r5_refund`. Kết quả giữ nguyên manifest, checksum và snapshot IDs. Trino đọc sáu dòng Bronze trong ba snapshot và PostgreSQL còn 0 owner. Các kiểm thử Airflow bao phủ cả bốn DAG V2, Secret riêng và PVC spool. Luồng publication chạy trong Kubernetes Job của lab.

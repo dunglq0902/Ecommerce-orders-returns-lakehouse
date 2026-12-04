@@ -12,11 +12,12 @@ data
 evidence
 infra/.runtime
 infra/.runtime/**
+dbt/
+dbt_v2/target
+dbt_v2/logs
+dbt_v2/profiles.yml
+java/**/target
 secrets
-dbt/target
-dbt/logs
-dbt/dbt_packages
-dbt/profiles.yml
 .streamlit/secrets.toml
 dist
 build

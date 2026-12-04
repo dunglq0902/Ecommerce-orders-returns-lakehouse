@@ -1,7 +1,6 @@
 package io.shoplake.ingestion;
 
-import static io.shoplake.ingestion.V1Batch.SOURCE_SYSTEM;
-import static io.shoplake.ingestion.V1BatchReader.*;
+import static io.shoplake.ingestion.BatchSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
@@ -152,7 +151,7 @@ public final class V2BatchReader {
                 v2Time(payload, timestamp);
             }
         }
-        validatePayload(entityType, entityId, payload, true);
+        validatePayload(entityType, entityId, payload);
         require(operation.equals("DELETE") != payload.get("deleted_at").isNull(),
                 "deleted_at must be present exactly for a DELETE tombstone");
 

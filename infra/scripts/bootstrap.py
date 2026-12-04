@@ -75,8 +75,8 @@ def prepare() -> dict[str, str]:
 
 def render_configuration(values: dict[str, str], warehouse_id: str) -> None:
     host = {
-        "ENVIRONMENT": "dev", "SCHEMA_PREFIX": "dev", "WAREHOUSE_ID": warehouse_id,
-        "RUN_ID": "", "S3_ENDPOINT_URL": "http://127.0.0.1:8333",
+        "ENVIRONMENT": "dev", "SCHEMA_PREFIX": "v2_lab", "WAREHOUSE_ID": warehouse_id,
+        "S3_ENDPOINT_URL": "http://127.0.0.1:8333",
         "S3_REGION": "us-east-1", "S3_ACCESS_KEY_ID": values["S3_ACCESS_KEY_ID"],
         "S3_SECRET_ACCESS_KEY": values["S3_SECRET_ACCESS_KEY"],
         "S3_ADDRESSING_STYLE": "path", "S3_RAW_BUCKET": "raw",
@@ -85,16 +85,16 @@ def render_configuration(values: dict[str, str], warehouse_id: str) -> None:
         "CATALOG_TOKEN": "", "CATALOG_CREDENTIAL": "",
         "TRINO_HOST": "127.0.0.1", "TRINO_PORT": "8080",
         "TRINO_HTTP_SCHEME": "http", "TRINO_CATALOG": "lakehouse",
-        "TRINO_SCHEMA": "dev_bronze", "TRINO_USER": "shoplake",
+        "TRINO_SCHEMA": "v2_lab_bronze", "TRINO_USER": "shoplake",
         "OPS_POSTGRES_DSN": f"postgresql://shoplake_ops:{quote(values['OPS_PASSWORD'], safe='')}@127.0.0.1:5432/ops",
-        "DBT_TARGET": "dev", "DBT_PROFILES_DIR": "dbt",
+        "DBT_TARGET": "dev", "DBT_PROFILES_DIR": "dbt_v2",
     }
     write_env(RUNTIME / "host.env", host)
     container = host | {
         "S3_ENDPOINT_URL": "http://seaweedfs:8333",
         "CATALOG_URI": "http://lakekeeper:8181/catalog", "TRINO_HOST": "trino",
         "OPS_POSTGRES_DSN": host["OPS_POSTGRES_DSN"].replace("@127.0.0.1:", "@postgres:"),
-        "DBT_PROFILES_DIR": "/app/dbt",
+        "DBT_PROFILES_DIR": "/app/dbt_v2",
     }
     write_env(RUNTIME / "container.env", container)
     properties = {
@@ -105,8 +105,6 @@ def render_configuration(values: dict[str, str], warehouse_id: str) -> None:
         "iceberg.rest-catalog.vended-credentials-enabled": "false",
         "iceberg.rest-catalog.view-endpoints-enabled": "true",
         "iceberg.file-format": "PARQUET", "iceberg.format-version": "2",
-        # PyArrow 26's dictionary reader cannot decode this encoding in Trino
-        # position-delete file paths; PLAIN keeps PyIceberg reads interoperable.
         "parquet.writer.delta-length-byte-array-encoding-enabled": "false",
         "fs.s3.enabled": "true", "s3.endpoint": "http://seaweedfs:8333",
         "s3.region": "us-east-1", "s3.path-style-access": "true",

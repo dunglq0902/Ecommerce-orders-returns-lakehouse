@@ -1,7 +1,7 @@
 FROM python:3.12.15-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY requirements-ingestion-linux-py312.lock /tmp/requirements.lock
+COPY requirements-runtime-linux-py312.lock /tmp/requirements.lock
 RUN pip install --no-cache-dir -r /tmp/requirements.lock
 COPY pyproject.toml README.md ./
 COPY dashboard/requirements.txt /tmp/dashboard-requirements.txt

@@ -22,18 +22,87 @@ import org.apache.iceberg.data.GenericRecord;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.data.IcebergGenerics;
 
+import org.apache.iceberg.PartitionSpec;
+import org.apache.iceberg.Schema;
+import org.apache.iceberg.catalog.Namespace;
+import org.apache.iceberg.exceptions.AlreadyExistsException;
+import org.apache.iceberg.exceptions.NoSuchTableException;
+import org.apache.iceberg.types.Types;
+
 final class V2Bronze {
+    private static final Schema SCHEMA = new Schema(
+            Types.NestedField.required(1, "batch_id", Types.StringType.get()),
+            Types.NestedField.required(2, "source_row", Types.LongType.get()),
+            Types.NestedField.required(3, "source_uri", Types.StringType.get()),
+            Types.NestedField.required(4, "event_id", Types.StringType.get()),
+            Types.NestedField.required(5, "entity_type", Types.StringType.get()),
+            Types.NestedField.required(6, "entity_id", Types.StringType.get()),
+            Types.NestedField.required(7, "source_version", Types.LongType.get()),
+            Types.NestedField.required(8, "schema_version", Types.IntegerType.get()),
+            Types.NestedField.required(9, "payload_json", Types.StringType.get()),
+            Types.NestedField.required(10, "payload_hash", Types.StringType.get()),
+            Types.NestedField.required(11, "occurred_at", Types.TimestampType.withZone()),
+            Types.NestedField.required(12, "received_at", Types.TimestampType.withZone()),
+            Types.NestedField.required(13, "ingested_at", Types.TimestampType.withZone()),
+            Types.NestedField.required(14, "source_system", Types.StringType.get()),
+            Types.NestedField.required(15, "batch_checksum", Types.StringType.get()),
+            Types.NestedField.optional(16, "dataset_id", Types.StringType.get()),
+            Types.NestedField.optional(17, "source_position", Types.LongType.get()),
+            Types.NestedField.optional(18, "transaction_id", Types.StringType.get()),
+            Types.NestedField.optional(19, "transaction_sequence", Types.IntegerType.get()),
+            Types.NestedField.optional(20, "transaction_event_count", Types.IntegerType.get()),
+            Types.NestedField.optional(21, "operation", Types.StringType.get()),
+            Types.NestedField.optional(22, "record_type", Types.StringType.get()),
+            Types.NestedField.optional(23, "commit_group_id", Types.StringType.get()),
+            Types.NestedField.optional(24, "snapshot_id", Types.StringType.get()),
+            Types.NestedField.optional(25, "snapshot_sequence", Types.LongType.get()));
+
+
     private final Table table;
 
     V2Bronze(Catalog catalog, SupportsNamespaces namespaces, String namespace, String datasetId, String warehouseKey) {
         var properties = Map.of(
                 "format-version", "2", "write.parquet.compression-codec", "zstd",
                 "shoplake.dataset-id", datasetId, "shoplake.warehouse-key", warehouseKey);
-        table = BronzeWriter.loadOrCreate(catalog, namespaces, TableIdentifier.of(namespace, "events"), properties);
-        BronzeWriter.requireCompatible(table);
+        table = loadOrCreate(catalog, namespaces, TableIdentifier.of(namespace, "events"), properties);
+        requireCompatible(table);
         if (!datasetId.equals(table.properties().get("shoplake.dataset-id"))
                 || !warehouseKey.equals(table.properties().get("shoplake.warehouse-key"))) {
             throw new IllegalStateException("Bronze table is bound to a different dataset or warehouse");
+        }
+    }
+
+    private static void requireCompatible(Table table) {
+        if (!table.spec().isUnpartitioned()) {
+            throw new IllegalArgumentException("V2 ingestion requires an unpartitioned Bronze table");
+        }
+        for (Types.NestedField expected : SCHEMA.columns()) {
+            Types.NestedField actual = table.schema().findField(expected.name());
+
+            if (!expected.equals(actual)) {
+                throw new IllegalArgumentException("Incompatible Bronze field " + expected.name());
+            }
+        }
+    }
+
+    private static Table loadOrCreate(Catalog catalog, SupportsNamespaces namespaces, TableIdentifier identifier,
+                              Map<String, String> tableProperties) {
+        try {
+            return catalog.loadTable(identifier);
+        } catch (NoSuchTableException absent) {
+            Namespace namespace = identifier.namespace();
+            if (!namespaces.namespaceExists(namespace)) {
+                try {
+                    namespaces.createNamespace(namespace);
+                } catch (AlreadyExistsException concurrentCreate) {
+                    // Another initializer created the namespace.
+                }
+            }
+            try {
+                return catalog.createTable(identifier, SCHEMA, PartitionSpec.unpartitioned(), tableProperties);
+            } catch (AlreadyExistsException concurrentCreate) {
+                return catalog.loadTable(identifier);
+            }
         }
     }
 
@@ -68,7 +137,7 @@ final class V2Bronze {
                     record.setField("occurred_at", event.occurredAt().atOffset(ZoneOffset.UTC));
                     record.setField("received_at", manifest.receivedAt().atOffset(ZoneOffset.UTC));
                     record.setField("ingested_at", now);
-                    record.setField("source_system", V1Batch.SOURCE_SYSTEM);
+                    record.setField("source_system", BatchSupport.SOURCE_SYSTEM);
                     record.setField("batch_checksum", manifest.checksum());
                     record.setField("dataset_id", manifest.datasetId());
                     record.setField("source_position", event.sourcePosition());
@@ -151,7 +220,7 @@ final class V2Bronze {
         return Objects.equals(row.getField("dataset_id"), manifest.datasetId())
                 && Objects.equals(row.getField("batch_checksum"), manifest.checksum())
                 && Objects.equals(row.getField("source_uri"), sourceUri)
-                && Objects.equals(row.getField("source_system"), V1Batch.SOURCE_SYSTEM)
+                && Objects.equals(row.getField("source_system"), BatchSupport.SOURCE_SYSTEM)
                 && Objects.equals(row.getField("record_type"), manifest.recordType())
                 && Objects.equals(row.getField("schema_version"), 2)
                 && Objects.equals(row.getField("event_id"), event.eventId())
