@@ -279,6 +279,10 @@ def _maintenance(config, database, dataset_id, compact, expire_days):
             raise LakehouseError("Iceberg maintenance requires a publication and no unfinished run or commit")
         with trino_connection(config) as trino:
             cursor = trino.cursor()
+            if compact:
+                bronze = f'"{config.trino_catalog}"."{config.schema_prefix}_bronze"."events"'
+                cursor.execute(f"ALTER TABLE {bronze} EXECUTE optimize(file_size_threshold => '128MB')")
+                cursor.fetchall()
             for table in MARTS.values():
                 if compact:
                     cursor.execute(f"ALTER TABLE {v2_mart(config, table)} EXECUTE optimize(file_size_threshold => '128MB')")
