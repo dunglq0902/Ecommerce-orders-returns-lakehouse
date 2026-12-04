@@ -59,10 +59,15 @@ def kubectl_args(kubeconfig):
 
 
 def backup(config, kubeconfig, output):
+    command = [*kubectl_args(kubeconfig), "exec", "deployment/postgres", "--"]
+    return capture(config, output, command)
+
+
+def capture(config, output, postgres_command):
+    """Capture database dumps and their object dependencies under the V2 writer lock."""
     store = ObjectStore(config)
     output.mkdir(parents=True, exist_ok=False)
     buckets = [config.s3_raw_bucket, config.s3_lakehouse_bucket, config.s3_reports_bucket]
-    command = [*kubectl_args(kubeconfig), "exec", "deployment/postgres", "--"]
     files = []
     with connect(config.ops_postgres_dsn.get_secret_value(), row_factory=dict_row) as db:
         warehouse = str(config.warehouse_id)
@@ -78,7 +83,7 @@ def backup(config, kubeconfig, output):
         for name, database in (("catalog", "catalog"), ("ops", ops_database)):
             path = output / (name + ".dump")
             with path.open("xb") as stream:
-                subprocess.run([*command, "pg_dump", "-U", "postgres", "-Fc", database], stdout=stream,
+                subprocess.run([*postgres_command, "pg_dump", "-U", "postgres", "-Fc", database], stdout=stream,
                                stderr=subprocess.PIPE, check=True)
             with path.open("rb") as stream:
                 checksum = sha256()
@@ -99,7 +104,9 @@ def backup(config, kubeconfig, output):
                 response["Body"].close()
             if size != entry["bytes"]:
                 raise ValueError("Object changed during backup")
-            files.append({**entry, "file": path.name, "sha256": digest.hexdigest()})
+            files.append({**entry, "file": path.name, "sha256": digest.hexdigest(),
+                          "content_type": response.get("ContentType", "application/octet-stream"),
+                          "metadata": response.get("Metadata", {})})
         if inventory(store, buckets) != before:
             raise ValueError("Bucket inventory changed during backup; stop external producers")
         manifest = {"created_at": datetime.now(timezone.utc).isoformat(), "warehouse_id": str(config.warehouse_id),
