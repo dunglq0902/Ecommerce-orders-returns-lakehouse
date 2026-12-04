@@ -34,6 +34,7 @@ COPY --from=java /build/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.ja
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY dbt_v2 ./dbt_v2
+COPY benchmarks ./benchmarks
 COPY dbt_v2/profiles.yml.example ./dbt_v2/profiles.yml
 COPY infra/postgres/migrations ./infra/postgres/migrations
 RUN /usr/local/bin/python -m pip install --no-cache-dir --no-deps . \
