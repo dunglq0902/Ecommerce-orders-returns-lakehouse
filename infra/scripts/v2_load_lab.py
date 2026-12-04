@@ -49,12 +49,22 @@ def main():
         parser.error("Each mode may be specified once per invocation")
     tag = uuid4().hex[:10]
     folder = args.output.resolve()
-    stack = Stack(prepare(folder), f"shoplake-load-{tag}")
-    with stack.active(("postgres", "seaweedfs", "lakekeeper")):
-        initialize_source(stack)
-        results = {mode: run_trial(stack, args.worker_image, mode, tag, args.profile, folder / f"{mode}.jsonl")
-                   for mode in args.mode}
-    (folder / "status.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    folder.mkdir(parents=True, exist_ok=False)
+    projects = {mode: f"shoplake-load-{mode}-{tag}" for mode in args.mode}
+    image_id = subprocess.check_output(["docker", "image", "inspect", args.worker_image, "--format", "{{.Id}}"], text=True).strip()
+    revision = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+    engine = subprocess.check_output(["docker", "info", "--format", "{{.MemTotal}} {{.NCPU}}"], text=True).split()
+    provenance = {"runtime_revision": revision, "worker_image_id": image_id, "compose_projects": projects,
+                  "docker_memory_bytes": int(engine[0]), "docker_cpus": int(engine[1]), "worker_memory_limit_bytes": 1073741824}
+    (folder / "environment.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(provenance), flush=True)
+    results = {}
+    for mode in args.mode:
+        stack = Stack(prepare(folder / mode), projects[mode])
+        with stack.active(("postgres", "seaweedfs", "lakekeeper")):
+            initialize_source(stack)
+            results[mode] = run_trial(stack, args.worker_image, mode, tag, args.profile, folder / f"{mode}.jsonl")
+        (folder / "status.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     return int(any(results.values()))
 
 

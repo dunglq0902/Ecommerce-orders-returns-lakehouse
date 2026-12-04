@@ -16,7 +16,7 @@ The gate checks the exact expected count and each batch's position range and arr
 
 ## Isolated Compose run
 
-Build the V2 worker image and run the trials serially. Use a new output directory each time. The driver starts a fresh Compose project with its own loopback ports, database and object volumes. It stops the project at the end and retains its volumes, result logs and private configuration.
+Build the V2 worker image and run the trials serially. Use a new output directory each time. The driver starts a fresh Compose project per mode with its own loopback ports, database and object volumes. It stops each project at the end of its mode and retains its volumes, result logs and private configuration. Record the image digest, mounted runtime revision and resource limits from `environment.json`.
 
 ```powershell
 docker build -f infra/docker/v2-worker.Dockerfile -t shoplake-v2-worker:r7 .
