@@ -9,5 +9,6 @@ ShopLake processes ecommerce snapshots and CDC events. Java generates and ingest
 - [V2 on k3d](docs/shoplake-v2-k3d.md)
 - [Operations and acceptance](docs/shoplake-v2-operations.md)
 - [Release readiness and replay evidence](docs/shoplake-v2-release-readiness.md)
+- [Iceberg failover drill](docs/shoplake-v2-failover.md)
 
 Copy `.env.example` to a local `.env` and enter the connection settings for your lab. Use a dedicated `v2_` schema prefix for each dataset.

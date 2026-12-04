@@ -8,8 +8,8 @@
 | R3 · Nguồn V2 | Standard sinh 5.110.000 dòng snapshot và 5.000.000 dòng CDC. Sinh lại với cùng seed khớp checksum của 405 tệp JSONL và byte của toàn bộ manifest. Tiny đã kiểm chứng producer restart trên SeaweedFS. [Nghiệm thu nguồn](shoplake-v2-source-validation.md) |
 | R4 · Recovery ingestion | Mô phỏng gián đoạn trước và sau commit trên k3d. Sáu event duy nhất, sáu object Raw khớp từng byte, checkpoint 100 → 100 → 102, replay giữ nguyên snapshot. [Kết quả recovery](shoplake-v2-r4-recovery.md) |
 | R5 · Kubernetes và Airflow | Job k3d `v2-r5-tiny-6c11845c8f` kiểm chứng S01 → C102 → C101 → replay và reader đọc được đúng publication tại W102. Image worker, cấu hình và bốn DAG đã có. [Triển khai k3d](shoplake-v2-k3d.md) |
-| R6 · Quan sát và khôi phục | Khôi phục PostgreSQL và sáu object Raw đã qua. Diễn tập bên dưới đối chiếu publication W102 khôi phục với SQLite oracle. Một lượt khác dựng lại Silver và Gold từ Raw trong database và namespace mới, rồi kiểm tra con trỏ giữ nguyên qua compaction. Nghiệm thu failover toàn bộ môi trường còn mở. [Recovery](shoplake-v2-r4-recovery.md#restore-the-control-database-and-raw-objects) |
-| R7 · Benchmark và cutover | Kiểm thử chuyển dashboard cục bộ đã qua. Cổng phát hành còn cần đối soát Standard, số đo normal và peak theo ngưỡng đề xuất, cùng diễn tập khôi phục từ backup của môi trường triển khai. [Quy trình benchmark](shoplake-v2-operations.md#nghiệm-thu-r7) |
+| R6 · Quan sát và khôi phục | Failover Tiny đạt trên stack Compose mới. Hai database và 152 object được phục hồi từ backup. Lakekeeper và Trino đọc đúng các snapshot Bronze và Gold gốc, và cả hai CSV ở W102 đối soát được với oracle. [Biên bản failover](shoplake-v2-failover.md) |
+| R7 · Benchmark và cutover | Kiểm thử dashboard cục bộ đã qua. Cổng phát hành còn cần đối soát Standard, cùng số đo normal và peak theo ngưỡng đề xuất. [Quy trình benchmark](shoplake-v2-operations.md#nghiệm-thu-r7) |
 
 ## Kiểm tra dashboard
 
