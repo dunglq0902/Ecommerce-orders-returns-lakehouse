@@ -28,3 +28,7 @@ python infra/scripts/v2_load_lab.py --mode normal --mode peak --worker-image sho
 The result JSON records S3 arrival ranges, publication checkpoints, delivery bytes, Bronze file count and size, commit groups, report row counts and the worker's peak child RSS on Linux. Save the per-mode logs and identify the worker image and host resource limits in acceptance records. Measure server working sets separately when comparing cluster resource claims.
 
 To recalculate a gate against the retained lab, use `python -m benchmarks.v2_publication_lag` with the same dataset, landing prefix, source positions and `--load-start` value from the driver's `load_window` record.
+
+## Verified smoke
+
+The isolated Compose trial `shoplake-load-a13c36ee70` published W=0, then W=25 and W=50. Its two manifests landed 32 ms and 48 ms after their scheduled offers. It verified 73 Bronze records in three files, both report files at W=50 and no remaining writer owner or pending CDC. The 50-event smoke's p95 was 81.958 s from S3 landing to publication.
