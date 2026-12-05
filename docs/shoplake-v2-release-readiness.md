@@ -4,12 +4,12 @@
 
 | Cổng | Bằng chứng và phần cần xác nhận |
 |---|---|
-| R2 · Silver và Gold tăng dần | Bộ tích hợp Trino kiểm tra bootstrap, gap, hoàn tiền trễ, retry và version conflict trong namespace riêng. SQLite oracle xác nhận kết quả tại cùng W, 250.000 VND ở W100 và 150.000 VND ở W102. Chạy lại đối soát trên quy mô Pilot và Standard trước khi cutover. [Kiểm thử Silver](../dbt_v2/SILVER.md#live-acceptance) |
+| R2 · Silver và Gold tăng dần | Bộ tích hợp Trino kiểm tra bootstrap, gap, hoàn tiền trễ, retry và version conflict. Development đã chạy đầu cuối với 101.100 dòng Bronze và hai CSV Gold khớp SQLite tại W=50.000. [Kiểm thử Silver](../dbt_v2/SILVER.md#live-acceptance) · [Nghiệm thu Development](shoplake-v2-scale-acceptance.md#measured-results) |
 | R3 · Nguồn V2 | Standard sinh 5.110.000 dòng snapshot và 5.000.000 dòng CDC. Sinh lại với cùng seed khớp checksum của 405 tệp JSONL và byte của toàn bộ manifest. Tiny đã kiểm chứng producer restart trên SeaweedFS. [Nghiệm thu nguồn](shoplake-v2-source-validation.md) |
 | R4 · Recovery ingestion | Mô phỏng gián đoạn trước và sau commit trên k3d. Sáu event duy nhất, sáu object Raw khớp từng byte, checkpoint 100 → 100 → 102, replay giữ nguyên snapshot. [Kết quả recovery](shoplake-v2-r4-recovery.md) |
 | R5 · Kubernetes và Airflow | Job k3d `v2-r5-tiny-6c11845c8f` kiểm chứng S01 → C102 → C101 → replay và reader đọc được đúng publication tại W102. Image worker, cấu hình và bốn DAG đã có. [Triển khai k3d](shoplake-v2-k3d.md) |
 | R6 · Quan sát và khôi phục | Failover Tiny đạt trên stack Compose mới. Hai database và 152 object được phục hồi từ backup. Lakekeeper và Trino đọc đúng các snapshot Bronze và Gold gốc, và cả hai CSV ở W102 đối soát được với oracle. [Biên bản failover](shoplake-v2-failover.md) |
-| R7 · Benchmark và cutover | Kiểm thử dashboard cục bộ đã qua. Cổng phát hành còn cần đối soát Standard, cùng số đo normal và peak theo ngưỡng đề xuất. [Quy trình benchmark](shoplake-v2-operations.md#nghiệm-thu-r7) |
+| R7 · Benchmark và cutover | Kiểm thử dashboard cục bộ đã qua. SQLite oracle đã xử lý đủ 10,11 triệu bản ghi Standard tại W=5.000.000. Cổng phát hành còn cần đối soát kết quả với pipeline Standard trực tuyến và số đo normal/peak theo ngưỡng đề xuất. [Nghiệm thu Standard](shoplake-v2-scale-acceptance.md) · [Đo tải](shoplake-v2-load-validation.md) |
 
 ## Kiểm tra dashboard
 
