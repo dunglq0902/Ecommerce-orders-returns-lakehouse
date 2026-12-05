@@ -19,6 +19,7 @@ services:
       - standard-trino-data:/data/trino
 
   v2-worker:
+    image: ${SHOPLAKE_R7_WORKER_IMAGE:-shoplake-v2-worker:r7-standard}
     mem_limit: 1280m
 
   dashboard:
