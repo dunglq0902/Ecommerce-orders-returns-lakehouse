@@ -1,13 +1,13 @@
 """Typed application settings; no file access or connections at import time."""
 
+import os
+import re
 from collections.abc import Mapping
 from ipaddress import IPv6Address
-import os
 from pathlib import Path
-import re
 from typing import Annotated, Literal
-from uuid import UUID
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from pydantic import (
     AnyHttpUrl,
@@ -23,7 +23,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Identifier = Annotated[NonEmpty, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]
@@ -46,8 +45,9 @@ class Config(BaseModel):
     environment: NonEmpty
     schema_prefix: Identifier
     warehouse_id: UUID
-    shoplake_v2_dataset_id: NonEmpty | None = None
-    shoplake_v2_read_dsn: SecretStr | None = None
+    shoplake_dataset_id: NonEmpty | None = None
+    shoplake_read_dsn: SecretStr | None = None
+    shoplake_ack_dir: Path | None = None
 
     s3_endpoint_url: AnyHttpUrl
     s3_region: NonEmpty
@@ -75,7 +75,8 @@ class Config(BaseModel):
     dbt_target: NonEmpty
     dbt_profiles_dir: Path
 
-    @field_validator("shoplake_v2_dataset_id", "shoplake_v2_read_dsn", "catalog_token", "catalog_credential", "trino_password", mode="before")
+    @field_validator("shoplake_dataset_id", "shoplake_read_dsn", "shoplake_ack_dir",
+                     "catalog_token", "catalog_credential", "trino_password", mode="before")
     @classmethod
     def blank_optional(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
@@ -116,11 +117,11 @@ class Config(BaseModel):
         if any(character in value for character in "/@?#") or any(c.isspace() for c in value):
             raise ValueError("must be a hostname or IP, without scheme or credentials")
         if ":" in value:
-            # A colon is valid in an IPv6 address, but not in host:port.
+            # Allow IPv6 literals while rejecting host:port pairs.
             IPv6Address(value)
         return value
 
-    @field_validator("ops_postgres_dsn", "shoplake_v2_read_dsn")
+    @field_validator("ops_postgres_dsn", "shoplake_read_dsn")
     @classmethod
     def postgres_uri(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None:
@@ -186,6 +187,23 @@ def _read_env_file(path: str | Path) -> dict[str, str]:
     return values
 
 
+def _settings(source: Mapping[str, str]) -> dict[str, str]:
+    """Resolve aliases independently within each layer, preserving empty overrides."""
+    names = {field.alias for field in Config.model_fields.values()}
+    settings = {key: source[key] for key in names if key in source}
+    for suffix in ("DATASET_ID", "READ_DSN", "ACK_DIR"):
+        current, legacy = f"SHOPLAKE_{suffix}", f"SHOPLAKE_V2_{suffix}"
+        if legacy not in source:
+            continue
+        value = settings.get(current, "")
+        old = source[legacy]
+        if value.strip() and old.strip() and value != old:
+            raise ConfigurationError(f"Conflicting settings: {current} and {legacy}")
+        if not value.strip():
+            settings[current] = old
+    return settings
+
+
 def load_config(
     *, environ: Mapping[str, str] | None = None, env_file: str | Path | None = None
 ) -> Config:
@@ -194,11 +212,8 @@ def load_config(
     Unknown environment variables are ignored. No values are logged, no network
     calls are made, and neither the supplied mapping nor os.environ is modified.
     """
-    values = _read_env_file(env_file) if env_file is not None else {}
-    source = os.environ if environ is None else environ
-    names = {field.alias for field in Config.model_fields.values()}
-    values.update({key: source[key] for key in names if key in source})
-    selected = {key: value for key, value in values.items() if key in names}
+    selected = _settings(_read_env_file(env_file)) if env_file is not None else {}
+    selected.update(_settings(os.environ if environ is None else environ))
     try:
         return Config.model_validate(selected)
     except ValidationError as exc:

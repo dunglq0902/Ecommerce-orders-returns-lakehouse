@@ -1,8 +1,6 @@
 """S3 objects with immutable writes, checksums, and explicit missing handling."""
 
-from hashlib import sha256
 import json
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import boto3
@@ -11,14 +9,11 @@ from botocore.exceptions import ClientError
 
 from shoplake.config import Config
 from shoplake.errors import ConflictError, LakehouseError
+from shoplake.hashing import sha256_bytes as digest
 
 
 def json_bytes(value: object) -> bytes:
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
-
-
-def digest(value: bytes) -> str:
-    return sha256(value).hexdigest()
 
 
 def s3_location(uri: str) -> tuple[str, str]:

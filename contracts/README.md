@@ -1,10 +1,10 @@
 # ShopLake source contracts
 
-The [JSON Schemas](schemas/v2) define the V2 source contract. Resolve schema references from the checked-in files by their $id values. The identifiers are local registry keys and require no network access. The [Bronze projection](schemas/v2/bronze-projection.json) defines Iceberg field IDs, types and lineage. See [canonicalization](canonicalization.md) for byte-level requirements and [strict checkpoints](checkpoints.md) for the cross-record rules.
+The [JSON Schemas](schemas) define the source contract. Resolve schema references from the checked-in files by their $id values. The identifiers are local registry keys and require no network access. The [Bronze projection](schemas/bronze-projection.json) defines Iceberg field IDs, types and lineage. See [canonicalization](canonicalization.md) for byte-level requirements and [strict checkpoints](checkpoints.md) for the cross-record rules.
 
 A source batch consists of a manifest and the exact UTF-8 JSONL object it names. The producer uploads data first and makes the manifest discoverable last. Keep the 64 KiB manifest, 32 MiB data, and 25,000-row limits. Smaller source batches may share one bounded Iceberg append commit, as long as each batch retains its own identity, checksum and physical row numbers. File names are relative JSONL paths under the manifest directory, and prefix escape through relative paths or links is invalid. Empty lines, duplicate JSON keys, extra fields, non-finite numbers and fractional representations of integer fields are invalid. A single final LF is allowed.
 
-Each line belongs to exactly the dataset, record type, and source system declared by its v2 manifest. A CDC manifest records the minimum and maximum positions actually present. The range can contain holes. A snapshot manifest records a consecutive interval of global snapshot sequences. In its JSONL file the rows are in sequence order.
+Each line belongs to exactly the dataset, record type, and source system declared by its manifest. A CDC manifest records the minimum and maximum positions actually present. The range can contain holes. A snapshot manifest records a consecutive interval of global snapshot sequences. In its JSONL file the rows are in sequence order.
 
 The source SQL keys are dataset-scoped. A dataset ID is a lowercase path segment of up to 63 characters and may contain hyphens. Pass it as a data value in SQL. A changed seed, configuration, source contract or snapshot boundary requires a newly identified dataset. Within a dataset, use customer segments prospect, regular, frequent and vip. Treat all customer example contact fields as synthetic.
 
@@ -18,8 +18,9 @@ Schema validation covers the shape and range rules. Readers apply the remaining 
 
 ## Bronze projection
 
-V2 writes require dataset_id, record_type, operation and commit_group_id, then populate either snapshot_id and snapshot_sequence or the CDC source position and transaction fields. Iceberg long and int map to Trino BIGINT and INTEGER. Iceberg timestamptz maps to TIMESTAMP(6) WITH TIME ZONE. source_row starts at 1 and batch_checksum is the exact source object SHA-256. occurred_at comes from the source event, received_at comes from the manifest, and ingested_at is assigned at ingest.
+Bronze writes require dataset_id, record_type, operation and commit_group_id, then populate either snapshot_id and snapshot_sequence or the CDC source position and transaction fields. Iceberg long and int map to Trino BIGINT and INTEGER. Iceberg timestamptz maps to TIMESTAMP(6) WITH TIME ZONE. source_row starts at 1 and batch_checksum is the exact source object SHA-256. occurred_at comes from the source event, received_at comes from the manifest, and ingested_at is assigned at ingest.
 
-Run the verification suite from the repository root with PYTHONPATH set to src and an environment with the project's Python ingestion dependencies plus pytest and jsonschema 4.x.
+Run the contract tests from the repository root with Python 3.12.
 
-    python -m pytest -q contracts/test_contract_fixtures.py
+    python -m pip install -e ".[dev]"
+    python -m pytest -q tests/unit/test_contract_fixtures.py

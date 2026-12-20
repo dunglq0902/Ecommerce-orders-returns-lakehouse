@@ -1,11 +1,10 @@
 package io.shoplake.cli;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.shoplake.ingestion.V2CommitGroup;
-import io.shoplake.ingestion.V2Ingestion;
+import io.shoplake.ingestion.CommitGroup;
+import io.shoplake.ingestion.Ingestion;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,8 +15,8 @@ import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
 @Command(name = "shoplake", mixinStandardHelpOptions = true,
-        description = "Validate and ingest ShopLake V2 source batches.",
-        subcommands = {ShopLake.ValidateV2.class, ShopLake.IngestV2.class})
+        description = "Validate and ingest ShopLake source batches.",
+        subcommands = {ShopLake.Validate.class, ShopLake.Ingest.class})
 public class ShopLake implements Runnable {
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -41,14 +40,14 @@ public class ShopLake implements Runnable {
 
     }
 
-    @Command(name = "validate-v2", mixinStandardHelpOptions = true, description = "Validate local v2 source batches.")
-    static final class ValidateV2 implements Callable<Integer> {
+    @Command(name = "validate", mixinStandardHelpOptions = true, description = "Validate local source batches.")
+    static final class Validate implements Callable<Integer> {
         @Mixin
         BatchOptions options;
 
         @Override
         public Integer call() throws IOException {
-            var group = V2CommitGroup.read(options.manifests);
+            var group = CommitGroup.read(options.manifests);
             System.out.println(JSON.writeValueAsString(Map.of(
                     "dataset_id", group.datasetId(), "commit_group_id", group.groupId(), "rows", group.rows(),
                     "batches", group.batches().stream().map(batch -> Map.of(
@@ -59,13 +58,13 @@ public class ShopLake implements Runnable {
         }
     }
 
-    @Command(name = "ingest-v2", mixinStandardHelpOptions = true,
-            description = "Validate and atomically append a bounded v2 commit group.")
-    static final class IngestV2 implements Callable<Integer> {
+    @Command(name = "ingest", mixinStandardHelpOptions = true,
+            description = "Validate and atomically append a bounded commit group.")
+    static final class Ingest implements Callable<Integer> {
         @Mixin
         BatchOptions options;
 
-        @Option(names = "--namespace", required = true, description = "Isolated v2_<scope>_bronze namespace.")
+        @Option(names = "--namespace", required = true, description = "Isolated <scope>_bronze namespace.")
         String namespace;
 
         @Option(names = "--jdbc-url", description = "PostgreSQL JDBC URL. Defaults to OPS_POSTGRES_DSN.")
@@ -79,8 +78,8 @@ public class ShopLake implements Runnable {
 
         @Override
         public Integer call() throws Exception {
-            var group = V2CommitGroup.read(options.manifests);
-            var results = V2Ingestion.ingest(group, namespace, jdbcUrl, recoveryToken, retryUncommitted);
+            var group = CommitGroup.read(options.manifests);
+            var results = Ingestion.ingest(group, namespace, jdbcUrl, recoveryToken, retryUncommitted);
             System.out.println(JSON.writeValueAsString(Map.of("namespace", namespace, "table", "events",
                     "dataset_id", group.datasetId(), "groups", results)));
             return 0;

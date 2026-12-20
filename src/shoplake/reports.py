@@ -1,14 +1,14 @@
-"""ShopLake V2 CSV schema and immutable report verification."""
+"""ShopLake CSV schema and immutable report verification."""
 
 import csv
-from datetime import date, datetime, timezone
-from decimal import Decimal, ROUND_HALF_EVEN
-from io import BytesIO, StringIO, TextIOWrapper
 import json
+import re
+from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_EVEN, Decimal
+from io import BytesIO, StringIO, TextIOWrapper
 
 from shoplake.errors import QualityError
 from shoplake.object_store import digest
-import re
 
 AUDIT = ["pipeline_run_id", "created_at", "updated_at", "source_system", "deleted_at", "dq_score"]
 DAILY = [
@@ -28,7 +28,7 @@ NULL = "\\N"
 def _cell(value, column):
     if value is None:
         return NULL
-    if column.endswith("_vnd") or column.endswith("_count") or column.endswith("_quantity"):
+    if column.endswith(("_vnd", "_count", "_quantity")):
         if isinstance(value, bool) or not isinstance(value, int):
             raise QualityError(f"Expected integer at {column}")
         return str(value)
@@ -40,7 +40,7 @@ def _cell(value, column):
     if isinstance(value, datetime):
         if value.tzinfo is None:
             raise QualityError(f"Timestamp requires timezone at {column}")
-        return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        return value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
     if isinstance(value, date):
         return value.isoformat()
     return str(value)
@@ -63,7 +63,7 @@ class Reports:
 
     def manifest_key(self, run_id):
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", run_id):
-            raise QualityError("Invalid V2 report run key")
+            raise QualityError("Invalid report run key")
         return f"{self.prefix}/runs/{run_id}/manifest.json"
 
     def verify(self, run_id):

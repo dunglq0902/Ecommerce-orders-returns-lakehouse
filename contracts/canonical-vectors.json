@@ -1,8 +1,8 @@
 [
   {
-    "name": "v2-snapshot-customer",
+    "name": "snapshot-customer",
     "event": {
-      "dataset_id": "shoplake-tiny-v2",
+      "dataset_id": "shoplake-tiny",
       "entity_id": "C1",
       "entity_type": "customer",
       "event_id": "customer-C1-v1",
@@ -29,7 +29,7 @@
       "source_version": 1
     },
     "payload_json": "{\"address\":\"Đường A\",\"created_at\":\"2026-09-01T02:00:00.000000Z\",\"customer_id\":\"C1\",\"deleted_at\":null,\"email\":\"minh@example.test\",\"name\":\"Nguyễn Minh\",\"phone\":\"+84000000000\",\"segment\":\"regular\",\"source_system\":\"synthetic_shop\",\"updated_at\":\"2026-09-01T02:00:00.000000Z\"}",
-    "content_json": "{\"dataset_id\":\"shoplake-tiny-v2\",\"entity_id\":\"C1\",\"entity_type\":\"customer\",\"occurred_at\":\"2026-09-01T02:00:00.000000Z\",\"operation\":\"SNAPSHOT\",\"payload\":{\"address\":\"Đường A\",\"created_at\":\"2026-09-01T02:00:00.000000Z\",\"customer_id\":\"C1\",\"deleted_at\":null,\"email\":\"minh@example.test\",\"name\":\"Nguyễn Minh\",\"phone\":\"+84000000000\",\"segment\":\"regular\",\"source_system\":\"synthetic_shop\",\"updated_at\":\"2026-09-01T02:00:00.000000Z\"},\"record_type\":\"SNAPSHOT\",\"schema_version\":2,\"source_system\":\"synthetic_shop\",\"source_version\":1}",
-    "sha256": "24dc07dd6cfe64fb66ab28c6a2be79d9b46aabe3bc4b8dad3ac50f8851e727d9"
+    "content_json": "{\"dataset_id\":\"shoplake-tiny\",\"entity_id\":\"C1\",\"entity_type\":\"customer\",\"occurred_at\":\"2026-09-01T02:00:00.000000Z\",\"operation\":\"SNAPSHOT\",\"payload\":{\"address\":\"Đường A\",\"created_at\":\"2026-09-01T02:00:00.000000Z\",\"customer_id\":\"C1\",\"deleted_at\":null,\"email\":\"minh@example.test\",\"name\":\"Nguyễn Minh\",\"phone\":\"+84000000000\",\"segment\":\"regular\",\"source_system\":\"synthetic_shop\",\"updated_at\":\"2026-09-01T02:00:00.000000Z\"},\"record_type\":\"SNAPSHOT\",\"schema_version\":2,\"source_system\":\"synthetic_shop\",\"source_version\":1}",
+    "sha256": "a667fe11b0520f90e6a4579d7d57690ddd01dfb534b9a3c256084b6b3d2ef036"
   }
 ]

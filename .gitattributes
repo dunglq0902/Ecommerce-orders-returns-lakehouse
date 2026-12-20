@@ -1,0 +1,7 @@
+*.sh text eol=lf
+java/mvnw text eol=lf
+java/mvnw.cmd text eol=crlf
+
+# Preserve checksums and commit identity across Windows and Linux checkouts.
+fixtures/**/*.jsonl text eol=lf
+fixtures/**/*.manifest.json text eol=lf

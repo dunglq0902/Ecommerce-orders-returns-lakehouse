@@ -1,0 +1,555 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shoplake.example/contracts/schemas/event.schema.json",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+    },
+    "entity_type": {
+      "enum": [
+        "product",
+        "order",
+        "order_item",
+        "return",
+        "customer"
+      ]
+    },
+    "entity_id": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+    },
+    "source_version": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "occurred_at": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+    },
+    "payload": {
+      "type": "object"
+    },
+    "dataset_id": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/datasetId"
+    },
+    "source_system": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/sourceSystem"
+    },
+    "record_type": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/recordType"
+    },
+    "operation": {
+      "enum": [
+        "SNAPSHOT",
+        "INSERT",
+        "UPDATE",
+        "DELETE"
+      ]
+    },
+    "source_position": {
+      "anyOf": [
+        {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "snapshot_id": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/snapshotId"
+    },
+    "snapshot_sequence": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+    },
+    "transaction_id": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+    },
+    "transaction_sequence": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveInt"
+    },
+    "transaction_event_count": {
+      "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveInt"
+    }
+  },
+  "required": [
+    "event_id",
+    "entity_type",
+    "entity_id",
+    "source_version",
+    "schema_version",
+    "occurred_at",
+    "payload",
+    "dataset_id",
+    "source_system",
+    "record_type",
+    "operation",
+    "source_position"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "entity_type": {
+            "const": "product"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/product"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "entity_type": {
+            "const": "order"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/order"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "entity_type": {
+            "const": "order_item"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/order_item"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "entity_type": {
+            "const": "return"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/return"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "entity_type": {
+            "const": "customer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/customer"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "SNAPSHOT"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "operation": {
+            "const": "SNAPSHOT"
+          },
+          "source_position": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "snapshot_sequence"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "transaction_id"
+              ]
+            },
+            {
+              "required": [
+                "transaction_sequence"
+              ]
+            },
+            {
+              "required": [
+                "transaction_event_count"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "properties": {
+          "operation": {
+            "enum": [
+              "INSERT",
+              "UPDATE",
+              "DELETE"
+            ]
+          },
+          "source_position": {
+            "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+          }
+        },
+        "required": [
+          "transaction_id",
+          "transaction_sequence",
+          "transaction_event_count"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "snapshot_id"
+              ]
+            },
+            {
+              "required": [
+                "snapshot_sequence"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "product": {
+      "type": "object",
+      "properties": {
+        "product_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "product_name": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "category": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "list_price_vnd": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+        },
+        "created_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "deleted_at": {
+          "anyOf": [
+            {
+              "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_system": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/sourceSystem"
+        }
+      },
+      "required": [
+        "product_id",
+        "product_name",
+        "category",
+        "list_price_vnd",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+        "source_system"
+      ],
+      "additionalProperties": false
+    },
+    "order": {
+      "type": "object",
+      "properties": {
+        "order_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "completed",
+            "cancelled"
+          ]
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "customer_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "created_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "deleted_at": {
+          "anyOf": [
+            {
+              "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_system": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/sourceSystem"
+        }
+      },
+      "required": [
+        "order_id",
+        "status",
+        "completed_at",
+        "customer_id",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+        "source_system"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "status": {
+            "const": "completed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "completed_at": {
+            "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "completed_at": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "order_item": {
+      "type": "object",
+      "properties": {
+        "order_item_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "order_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "product_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "quantity": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveInt"
+        },
+        "unit_price_vnd": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+        },
+        "line_amount_vnd": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+        },
+        "created_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "deleted_at": {
+          "anyOf": [
+            {
+              "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_system": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/sourceSystem"
+        }
+      },
+      "required": [
+        "order_item_id",
+        "order_id",
+        "product_id",
+        "quantity",
+        "unit_price_vnd",
+        "line_amount_vnd",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+        "source_system"
+      ],
+      "additionalProperties": false
+    },
+    "return": {
+      "type": "object",
+      "properties": {
+        "return_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "order_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "order_item_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "status": {
+          "enum": [
+            "requested",
+            "refunded",
+            "rejected"
+          ]
+        },
+        "return_quantity": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveInt"
+        },
+        "refund_amount_vnd": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/positiveLong"
+        },
+        "returned_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "created_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "deleted_at": {
+          "anyOf": [
+            {
+              "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_system": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/sourceSystem"
+        }
+      },
+      "required": [
+        "return_id",
+        "order_id",
+        "order_item_id",
+        "status",
+        "return_quantity",
+        "refund_amount_vnd",
+        "returned_at",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+        "source_system"
+      ],
+      "additionalProperties": false
+    },
+    "customer": {
+      "type": "object",
+      "properties": {
+        "customer_id": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "name": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "segment": {
+          "enum": [
+            "prospect",
+            "regular",
+            "frequent",
+            "vip"
+          ]
+        },
+        "email": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "phone": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "address": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/nonEmpty"
+        },
+        "created_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "updated_at": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+        },
+        "deleted_at": {
+          "anyOf": [
+            {
+              "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_system": {
+          "$ref": "https://shoplake.example/contracts/schemas/common.schema.json#/$defs/sourceSystem"
+        }
+      },
+      "required": [
+        "customer_id",
+        "name",
+        "segment",
+        "email",
+        "phone",
+        "address",
+        "created_at",
+        "updated_at",
+        "deleted_at",
+        "source_system"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -20,20 +20,16 @@ htmlcov/
 /build/
 /dist/
 
-# Generated datasets and local execution evidence (TEST_PLAN T005).
+# Generated datasets and local execution evidence.
 /data/
 /evidence/
 
 # dbt runtime outputs and local connection profile.
+/dbt/profiles.yml
+/dbt/.user.yml
 /dbt/target/
 /dbt/logs/
 /dbt/dbt_packages/
-/dbt/profiles.yml
-/dbt_v2/profiles.yml
-/dbt_v2/target/
-/dbt_v2/logs/
-/dbt_v2/dbt_packages/
-/java/**/target/
 
 # Local credentials and generated deployment overrides.
 /secrets/

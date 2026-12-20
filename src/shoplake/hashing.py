@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
 import hashlib
 import json
+from datetime import UTC, date, datetime
 from typing import Any
 
 
@@ -12,7 +12,7 @@ def utc_text(value: datetime) -> str:
     """Represent the same instant identically regardless of its input offset."""
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("Timestamp must include a timezone")
-    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _json_default(value: Any) -> str:

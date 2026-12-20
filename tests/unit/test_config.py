@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import traceback
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -19,7 +19,7 @@ def valid_env() -> dict[str, str]:
         "ENVIRONMENT": "dev",
         "SCHEMA_PREFIX": "dev",
         "WAREHOUSE_ID": "00000000-0000-4000-8000-000000000001",
-        "SHOPLAKE_V2_DATASET_ID": "",
+        "SHOPLAKE_DATASET_ID": "",
         "S3_ENDPOINT_URL": "http://127.0.0.1:8333",
         "S3_REGION": "us-east-1",
         "S3_ACCESS_KEY_ID": "test-only-access-key",
@@ -57,7 +57,7 @@ def test_valid_configuration_is_typed_and_silent(valid_env, capsys):
     assert config.s3_endpoint_url.host == "127.0.0.1"
     assert config.catalog_uri.path == "/catalog"
     assert config.s3_secret_access_key.get_secret_value() == valid_env["S3_SECRET_ACCESS_KEY"]
-    assert config.shoplake_v2_dataset_id is config.catalog_token is config.catalog_credential is None
+    assert config.shoplake_dataset_id is config.catalog_token is config.catalog_credential is None
     assert capsys.readouterr() == ("", "")
 
 
@@ -110,14 +110,14 @@ def test_invalid_required_types_and_values(valid_env, field, value):
 
 
 def test_optional_auth_missing_or_blank_and_exclusive(valid_env):
-    for field in ("SHOPLAKE_V2_DATASET_ID", "CATALOG_TOKEN", "CATALOG_CREDENTIAL"):
+    for field in ("SHOPLAKE_DATASET_ID", "CATALOG_TOKEN", "CATALOG_CREDENTIAL"):
         del valid_env[field]
     config = load_config(environ=valid_env)
-    assert config.shoplake_v2_dataset_id is config.catalog_token is config.catalog_credential is None
+    assert config.shoplake_dataset_id is config.catalog_token is config.catalog_credential is None
 
-    valid_env.update(SHOPLAKE_V2_DATASET_ID="  ", CATALOG_TOKEN="test-only-token", CATALOG_CREDENTIAL=" ")
+    valid_env.update(SHOPLAKE_DATASET_ID="  ", CATALOG_TOKEN="test-only-token", CATALOG_CREDENTIAL=" ")
     config = load_config(environ=valid_env)
-    assert config.shoplake_v2_dataset_id is None and config.catalog_credential is None
+    assert config.shoplake_dataset_id is None and config.catalog_credential is None
     assert config.catalog_token.get_secret_value() == "test-only-token"
 
     valid_env["CATALOG_CREDENTIAL"] = "test-client:test-only-client-secret"
@@ -152,15 +152,37 @@ def test_validation_traceback_does_not_leak_input(valid_env):
 
 def test_environment_overrides_file_without_mutating_sources(valid_env, tmp_path):
     path = write_env(tmp_path / ".env", valid_env)
-    overrides = {"TRINO_PORT": "8443", "SHOPLAKE_V2_DATASET_ID": "test-dataset", "OTHER_TOOL_KEY": "ignored"}
+    overrides = {"TRINO_PORT": "8443", "SHOPLAKE_DATASET_ID": "test-dataset", "OTHER_TOOL_KEY": "ignored"}
     snapshot = overrides.copy()
     host_snapshot = dict(os.environ)
 
     config = load_config(env_file=path, environ=overrides)
 
-    assert config.trino_port == 8443 and config.shoplake_v2_dataset_id == "test-dataset"
+    assert config.trino_port == 8443 and config.shoplake_dataset_id == "test-dataset"
     assert overrides == snapshot and dict(os.environ) == host_snapshot
     assert "8443" not in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("field", ["CATALOG_TOKEN", "CATALOG_CREDENTIAL"])
+def test_catalog_auth_from_env_file_reaches_java(valid_env, tmp_path, monkeypatch, field):
+    from shoplake import runtime
+
+    monkeypatch.delenv("CATALOG_TOKEN", raising=False)
+    monkeypatch.delenv("CATALOG_CREDENTIAL", raising=False)
+    valid_env[field] = "synthetic-client:synthetic-value"
+    config = load_config(env_file=write_env(tmp_path / ".env", valid_env), environ={})
+    forwarded = []
+
+    def capture_auth(command, *, env, check):
+        forwarded.append((env.get("CATALOG_TOKEN", ""), env.get("CATALOG_CREDENTIAL", "")))
+
+    group = [("batch.jsonl", b"{}", b"{}")]
+    monkeypatch.setattr(runtime, "ObjectStore", lambda config: None)
+    monkeypatch.setattr(runtime, "_landing_groups", lambda *args: [group])
+    monkeypatch.setattr(runtime.subprocess, "run", capture_auth)
+    runtime._ingest_landing(config, None, "test", "s3://bucket/prefix/", "cli.jar", 1, 1, None)
+
+    assert forwarded == [(valid_env["CATALOG_TOKEN"], valid_env["CATALOG_CREDENTIAL"])]
 
 
 def test_empty_override_does_not_fall_back_to_file(valid_env, tmp_path):
@@ -168,6 +190,48 @@ def test_empty_override_does_not_fall_back_to_file(valid_env, tmp_path):
 
     with pytest.raises(ConfigurationError, match="S3_ENDPOINT_URL"):
         load_config(env_file=path, environ={"S3_ENDPOINT_URL": ""})
+
+
+@pytest.mark.parametrize("file_prefix,process_prefix", [
+    ("SHOPLAKE_", "SHOPLAKE_V2_"), ("SHOPLAKE_V2_", "SHOPLAKE_"),
+])
+def test_alias_precedence_and_empty_override(valid_env, tmp_path, file_prefix, process_prefix):
+    valid_env[file_prefix + "DATASET_ID"] = "from-file"
+    valid_env[file_prefix + "READ_DSN"] = "postgresql://reader@localhost/test"
+    valid_env[file_prefix + "ACK_DIR"] = "from-file/acks"
+    path = write_env(tmp_path / ".env", valid_env)
+    file_config = load_config(env_file=path, environ={})
+    assert file_config.shoplake_dataset_id == "from-file"
+    assert file_config.shoplake_ack_dir == Path("from-file/acks")
+    assert file_config.shoplake_read_dsn.get_secret_value() == valid_env[file_prefix + "READ_DSN"]
+    config = load_config(env_file=path, environ={
+        process_prefix + "DATASET_ID": "from-process",
+        process_prefix + "READ_DSN": "",
+        process_prefix + "ACK_DIR": "from-process/acks",
+    })
+    assert config.shoplake_dataset_id == "from-process"
+    assert config.shoplake_ack_dir == Path("from-process/acks")
+    assert config.shoplake_read_dsn is None
+
+
+@pytest.mark.parametrize("suffix", ["DATASET_ID", "READ_DSN", "ACK_DIR"])
+def test_alias_conflicts_are_redacted(valid_env, suffix):
+    current, legacy = "SHOPLAKE_" + suffix, "SHOPLAKE_V2_" + suffix
+    valid_env.update({current: "synthetic-one", legacy: "synthetic-two"})
+    with pytest.raises(ConfigurationError) as caught:
+        load_config(environ=valid_env)
+    assert current in str(caught.value) and legacy in str(caught.value)
+    assert "synthetic" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_matching_aliases_and_invalid_legacy_read_dsn(valid_env):
+    valid_env.update(SHOPLAKE_DATASET_ID="tiny", SHOPLAKE_V2_DATASET_ID="tiny",
+                     SHOPLAKE_READ_DSN="", SHOPLAKE_V2_READ_DSN="postgresql://reader@localhost/test")
+    assert load_config(environ=valid_env).shoplake_read_dsn.get_secret_value() == valid_env["SHOPLAKE_V2_READ_DSN"]
+    valid_env["SHOPLAKE_V2_READ_DSN"] = "synthetic-invalid-dsn"
+    with pytest.raises(ConfigurationError, match="SHOPLAKE_READ_DSN") as caught:
+        load_config(environ=valid_env)
+    assert "synthetic" not in str(caught.value)
 
 
 def test_process_environment_and_explicit_empty_mapping(valid_env, tmp_path, monkeypatch):

@@ -1,3 +1,3 @@
-from shoplake.v2_runtime import main
+from shoplake.runtime import main
 
 raise SystemExit(main())

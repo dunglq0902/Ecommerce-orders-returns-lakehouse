@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "shoplake"
 version = "2.0.0"
-description = "Ecommerce lakehouse with reproducible scale acceptance and production deployment gates"
+description = "ShopLake coordinator and reporting tools for ecommerce orders, returns and refunds"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -16,10 +16,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.1.1"]
+dev = [
+    "pytest==9.1.1",
+    "PyYAML==6.0.3",
+    "jsonschema==4.26.0",
+    "rfc3339-validator==0.1.4",
+]
 
 [project.scripts]
-shoplake = "shoplake.v2_runtime:main"
+shoplake = "shoplake.runtime:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
