@@ -177,7 +177,7 @@ final class Spool {
                 || !count.canConvertToLong() || count.asLong() < 1 || count.asLong() > MAX_ROWS
                 || !manifest.path("schema_version").isIntegralNumber()
                 || manifest.path("schema_version").asLong() != 2) {
-            throw new IOException("Invalid flat V2 manifest: " + path.getFileName());
+            throw new IOException("Invalid flat manifest: " + path.getFileName());
         }
         Path data = path.resolveSibling(dataName);
         if (!Files.isRegularFile(data, java.nio.file.LinkOption.NOFOLLOW_LINKS)

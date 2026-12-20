@@ -16,11 +16,14 @@ final class Producer {
 
     record Delivery(long batchCount, long rowCount) {}
 
+    private enum Mode { FINITE, WATCH, DRAIN }
+
     private static final Comparator<Path> DELIVERY_ORDER = Comparator
             .comparing((Path path) -> !path.getFileName().toString().startsWith("S"))
             .thenComparing(path -> path.getFileName().toString());
 
     private final Path spool;
+    private final Path cursor;
     private final Destination destination;
     private final long rate;
     private final Path ackDirectory;
@@ -31,6 +34,8 @@ final class Producer {
             throw new IllegalArgumentException("Set an acknowledgement directory to enable the in-flight batch limit");
         }
         this.spool = spool;
+        String destinationHash = Spool.hash(destination.identity().getBytes(StandardCharsets.UTF_8));
+        this.cursor = spool.resolve(".producer-state").resolve(destinationHash);
         this.destination = destination;
         this.rate = rate;
         this.ackDirectory = ackDirectory;
@@ -38,10 +43,24 @@ final class Producer {
     }
 
     Delivery publish(long maxBatches, boolean watch) throws IOException, InterruptedException {
+        return publish(maxBatches, watch ? Mode.WATCH : Mode.FINITE);
+    }
+
+    // Wait for capacity between batches, but stop as soon as all manifests have landed.
+    void drain() throws IOException, InterruptedException {
+        publish(Long.MAX_VALUE, Mode.DRAIN);
+    }
+
+    void awaitCapacity() throws IOException, InterruptedException {
+        if (hasCapacity()) return;
+        System.err.println("Waiting for collector ACKs (max unacked batches: " + maxUnacked + ")");
+        do {
+            Thread.sleep(500);
+        } while (!hasCapacity());
+    }
+
+    private Delivery publish(long maxBatches, Mode mode) throws IOException, InterruptedException {
         if (maxBatches < 1) throw new IllegalArgumentException("Maximum batch count must be positive");
-        Files.createDirectories(spool);
-        String destinationHash = Spool.hash(destination.identity().getBytes(StandardCharsets.UTF_8));
-        Path cursor = spool.resolve(".producer-state").resolve(destinationHash);
         Files.createDirectories(cursor);
 
         long batches = 0;
@@ -49,12 +68,13 @@ final class Producer {
         try (FileChannel channel = Spool.lockFile(spool.resolve(".producer.lock"));
              FileLock ignored = Spool.acquire(channel, "producer")) {
             while (batches < maxBatches) {
-                Path manifest = hasCapacity(cursor) ? nextManifest(cursor) : null;
+                Path manifest = mode == Mode.DRAIN || hasCapacity() ? nextManifest() : null;
                 if (manifest == null) {
-                    if (!watch) break;
+                    if (mode != Mode.WATCH) break;
                     Thread.sleep(500);
                     continue;
                 }
+                if (mode == Mode.DRAIN) awaitCapacity();
                 Spool.Transfer batch = Spool.transfer(manifest);
                 if (rate > 0) {
                     Thread.sleep(java.time.Duration.ofNanos(batch.rowCount() * 1_000_000_000L / rate));
@@ -70,10 +90,10 @@ final class Producer {
         return new Delivery(batches, rows);
     }
 
-    private boolean hasCapacity(Path cursor) throws IOException {
-        if (maxUnacked == 0) return true;
+    private boolean hasCapacity() throws IOException {
+        if (maxUnacked == 0 || Files.notExists(cursor)) return true;
         long pending = 0;
-        try (var markers = Files.newDirectoryStream(cursor, "*.sent")) {
+        try (var markers = Files.newDirectoryStream(cursor, "*.manifest.json.sent")) {
             for (Path file : markers) {
                 String name = file.getFileName().toString();
                 String batch = name.substring(0, name.length() - ".manifest.json.sent".length());
@@ -85,7 +105,7 @@ final class Producer {
         return true;
     }
 
-    private Path nextManifest(Path cursor) throws IOException {
+    private Path nextManifest() throws IOException {
         Path next = null;
         try (var candidates = Files.newDirectoryStream(spool, "*.manifest.json")) {
             for (Path candidate : candidates) {

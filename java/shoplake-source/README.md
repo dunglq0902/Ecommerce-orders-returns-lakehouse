@@ -1,4 +1,4 @@
-# ShopLake V2 Java source
+# ShopLake Java source
 
 This module writes seed-reproducible JSONL batches to a local spool and delivers exact bytes to an S3-compatible landing prefix. Generator and producer can run separately. The continuous command runs them in sequence one chunk at a time and persists the next position after all completed manifests have landed.
 
@@ -8,10 +8,10 @@ From the repository root, use the Maven wrapper with Java 21.
 
     java/mvnw.cmd -f java/shoplake-source/pom.xml package
 
-    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar generate snapshot --profile tiny --dataset example-tiny --spool data/v2-source
-    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar generate history --profile tiny --dataset example-tiny --spool data/v2-source --events 10
-    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar produce --spool data/v2-source --landing-uri s3://landing/example-tiny/
-    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar generate continuous --profile tiny --dataset example-tiny --spool data/v2-source --landing-uri s3://landing/example-tiny/ --from-position 11 --chunk-events 1000 --rate 200
+    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar generate snapshot --profile tiny --dataset example-tiny --spool data/source
+    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar generate history --profile tiny --dataset example-tiny --spool data/source --events 10
+    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar produce --spool data/source --landing-uri s3://landing/example-tiny/
+    java -jar java/shoplake-source/target/shoplake-source-0.1.0-SNAPSHOT.jar generate continuous --profile tiny --dataset example-tiny --spool data/source --landing-uri s3://landing/example-tiny/ --from-position 11 --chunk-events 1000 --rate 200
 
 Use S3_ENDPOINT_URL, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and S3_REGION for the pre-provisioned destination. Source summaries print JSON with dataset_id, snapshot_id, snapshot_high_watermark, snapshot_row_count, batch and row counts, and CDC interval bounds when available.
 
@@ -33,3 +33,5 @@ CDC cycles across a two-event order/item transaction, a return request, a late p
 Source batches are limited to 25,000 rows and 32 MiB. The generator writes and closes the data file before atomically finalizing its manifest. An existing file at the same source interval must have identical bytes. The producer verifies the local data hash, uses a destination-scoped spool cursor and uploads the data before the manifest. It verifies the raw bytes of existing S3 objects during retries. The destination must support conditional PutObject for safe concurrent writes. Use one writer per spool. An incomplete remote handoff leaves the cursor unadvanced and can be retried by rerunning the same command.
 
 Use --rate for average events per second and smaller --batch-rows or --chunk-events to reduce publication bursts. Use --max-batches for finite handoffs or --watch to wait for new input. An optional --ack-dir with --max-unacked-batches caps the number of unacknowledged manifests. If configured, the collector must create <batch_id>.ack files once batches are durably accepted. The continuous command bounds generation ahead of S3 delivery to a single chunk and advances its cursor after delivery. Store the spool and cursor on a persistent volume and allocate disk for the retained source files.
+
+For continuous generation, pass both `--ack-dir` and `--max-unacked-batches N` to bound outstanding batches. The direct CLI defaults to 0 (unlimited). A full window pauses new chunks and delivery until the collector acknowledges a committed batch. A restart resumes at the persisted cursor and retries unfinished delivery. Keep the same seed, batch and chunk sizes when resuming. Retained files still require disk space.

@@ -7,9 +7,7 @@ import picocli.CommandLine.Option;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -118,45 +116,25 @@ public final class SourceMain implements Runnable {
         @Option(names = "--rate", defaultValue = "200")
         long rate;
 
+        @Option(names = "--ack-dir")
+        Path ackDirectory;
+
+        @Option(names = "--max-unacked-batches", defaultValue = "0")
+        long maxUnacked;
+
         @Override
         public Integer call() throws IOException, InterruptedException {
-            if (chunkRows < 1 || maxChunks < 1 || chunkRows > Spool.MAX_ROWS || rate < 1) {
-                throw new IllegalArgumentException("Continuous requires positive chunk size, run length and rate");
-            }
-            SourceSettings settings = options.settings();
-            Files.createDirectories(options.spool);
-            Spool spool = new Spool(options.spool, settings, options.batchRows);
-            try (var lockFile = Spool.lockFile(options.spool.resolve(".continuous.lock"));
-                 var lock = Spool.acquire(lockFile, "continuous source");
-                 Landing landing = new Landing(landingUri)) {
-                Path state = options.spool.resolve(".continuous-position-" +
-                        Spool.hash(landing.identity().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-                long position = Files.exists(state) ? Long.parseLong(Files.readString(state).trim())
-                        : (first == null ? settings.watermark() + 1 : first);
-                Producer producer = new Producer(options.spool, landing, rate, null, 0);
-                for (long chunk = 0; chunk < maxChunks; chunk++) {
-                    long next = Math.addExact(position, chunkRows);
-                    Spool.Result result = spool.writeCdc(position, chunkRows);
-                    producer.publish(Long.MAX_VALUE, false);
-                    advanceCursor(state, next);
-                    printSummary(settings, "CDC", result, position);
-                    position = next;
-                }
+            try (Landing landing = new Landing(landingUri)) {
+                run(landing);
             }
             return 0;
         }
 
-        private static void advanceCursor(Path state, long next) throws IOException {
-            Path temp = Files.createTempFile(state.getParent(), ".cursor-", ".part");
-            try {
-                Files.writeString(temp, next + "\n");
-                try (var file = java.nio.channels.FileChannel.open(temp, java.nio.file.StandardOpenOption.WRITE)) {
-                    file.force(true);
-                }
-                Files.move(temp, state, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } finally {
-                Files.deleteIfExists(temp);
-            }
+        void run(Producer.Destination landing) throws IOException, InterruptedException {
+            var source = new ContinuousSource(chunkRows, maxChunks, rate, ackDirectory, maxUnacked);
+            SourceSettings settings = options.settings();
+            source.run(options.spool, settings, options.batchRows, landing, first,
+                    (result, position) -> printSummary(settings, "CDC", result, position));
         }
     }
 
