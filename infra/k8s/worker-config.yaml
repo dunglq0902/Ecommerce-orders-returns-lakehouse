@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shoplake-worker
+  namespace: shoplake
+  labels:
+    app.kubernetes.io/part-of: shoplake
+data:
+  SCHEMA_PREFIX: lab
+  TRINO_SCHEMA: lab_bronze
+  DBT_PROFILES_DIR: /app/dbt
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=35.0"

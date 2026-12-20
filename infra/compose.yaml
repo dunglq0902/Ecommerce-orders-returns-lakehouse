@@ -84,15 +84,15 @@ services:
     mem_limit: 2304m
     restart: unless-stopped
 
-  v2-worker:
+  worker:
     profiles: ["tools"]
-    image: shoplake-v2-worker:0.1.0
+    image: shoplake-worker:0.1.0
     build:
       context: ..
-      dockerfile: infra/docker/v2-worker.Dockerfile
+      dockerfile: infra/docker/worker.Dockerfile
     env_file: ./.runtime/container.env
     volumes:
-      - ../fixtures/v2:/app/fixtures/v2:ro
+      - ../fixtures:/app/fixtures:ro
       - ../data:/app/data
     mem_limit: 1024m
 
@@ -104,7 +104,9 @@ services:
       dockerfile: infra/docker/dashboard.Dockerfile
     env_file: ./.runtime/container.env
     environment:
-      SHOPLAKE_V2_DATASET_ID: ${SHOPLAKE_V2_DATASET_ID:-shoplake-tiny-v2}
+      SHOPLAKE_DATASET_ID: ${SHOPLAKE_DATASET_ID:-${SHOPLAKE_V2_DATASET_ID:-shoplake-tiny}}
+      SHOPLAKE_READ_DSN: ${SHOPLAKE_READ_DSN:-}
+      SHOPLAKE_V2_DATASET_ID: ${SHOPLAKE_V2_DATASET_ID:-}
       SHOPLAKE_V2_READ_DSN: ${SHOPLAKE_V2_READ_DSN:-}
     ports: ["127.0.0.1:8501:8501"]
     mem_limit: 512m

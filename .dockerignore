@@ -11,11 +11,11 @@ venv
 data
 evidence
 infra/.runtime
-infra/.runtime/**
-dbt/
-dbt_v2/target
-dbt_v2/logs
-dbt_v2/profiles.yml
+dbt/target
+dbt/logs
+dbt/dbt_packages
+dbt/profiles.yml
+dbt/.user.yml
 java/**/target
 secrets
 .streamlit/secrets.toml

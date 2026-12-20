@@ -1,7 +1,8 @@
-# ShopLake V2 tests
+# ShopLake tests
 
-Run `python -m pytest -q tests infra/tests contracts/test_contract_fixtures.py` with the repository installed. Include the dashboard dependencies for its Streamlit test, and `jsonschema==4.26.0` for contract tests.
+Follow the [checkout setup](../README.md#verify-the-checkout) for Python dependencies and offline checks. Live tests skip unless their service settings are supplied. The [CI workflow](../.github/workflows/ci.yml) also verifies PostgreSQL migrations and parses dbt in a separate Linux environment.
 
-- [Silver and Gold against Trino](../dbt_v2/SILVER.md#live-acceptance)
-- [PostgreSQL checkpoints](../infra/tests/v2_checkpoint.sql)
-- [Live Tiny and restored publication](../docs/shoplake-v2-release-readiness.md)
+- Run `python -m pytest -q tests/unit tests/infra` for the offline checks, including contract fixtures and deployment scripts.
+- Set `SHOPLAKE_TEST_MIGRATION_DSN` to an empty disposable PostgreSQL database named `migration_*` and run `python -m pytest -q tests/integration/test_migration.py` to verify migrations and [checkpoints](infra/checkpoint.sql).
+- [Silver and Gold against Trino](../dbt/SILVER.md#live-acceptance)
+- [Live Tiny and restored publication](../docs/shoplake-release-readiness.md)

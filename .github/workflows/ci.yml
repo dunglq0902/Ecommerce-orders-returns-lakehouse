@@ -1,11 +1,11 @@
-name: Verify ShopLake V2
+name: Verify ShopLake
 on:
   push:
   pull_request:
   workflow_dispatch:
     inputs:
       images:
-        description: Build and verify the V2 container images
+        description: Build and verify the container images
         type: boolean
         default: false
 
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  v2:
+  verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -28,28 +28,31 @@ jobs:
           cache: maven
           cache-dependency-path: java/**/pom.xml
       - run: ./java/mvnw -f java/pom.xml --batch-mode verify
-      - run: python -m pip install ".[dev]" -r infra/requirements-dev.txt jsonschema==4.26.0
+      - run: python -m pip install ".[dev]"
       - run: python -m pip check
-      - run: python -m pytest -q tests infra/tests contracts/test_contract_fixtures.py
-      - run: python -m compileall -q src infra/scripts oracle benchmarks
-      - run: python oracle/v2.py --source fixtures/v2 --checkpoint 102
+      - run: python -m pytest -q tests
+      - run: python -m compileall -q src infra/scripts infra/airflow oracle benchmarks
+      - run: python oracle/reports.py --source fixtures --checkpoint 102
       - run: python infra/scripts/bootstrap.py prepare
-      - run: docker compose --env-file infra/.runtime/compose.env -f infra/compose.yaml config --quiet
+      - name: Validate both Compose configurations with all profiles
+        run: |
+          docker compose --env-file infra/.runtime/compose.env --profile '*' -f infra/compose.yaml config --quiet
+          docker compose --env-file infra/.runtime/compose.env --profile '*' -f infra/compose.yaml -f infra/compose.standard.yaml config --quiet
       - run: |
           python -m venv .venv-dbt
-          .venv-dbt/bin/pip install -r dbt_v2/requirements-linux.lock
-          cp dbt_v2/profiles.yml.example dbt_v2/profiles.yml
-          .venv-dbt/bin/dbt parse --project-dir dbt_v2 --profiles-dir dbt_v2
+          .venv-dbt/bin/pip install -r dbt/requirements-linux.lock
+          cp dbt/profiles.yml.example dbt/profiles.yml
+          .venv-dbt/bin/dbt parse --project-dir dbt --profiles-dir dbt
       - name: Verify PostgreSQL control plane
         run: |
-          docker run --rm -d --name shoplake-v2-ci -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16.15
-          trap 'docker stop shoplake-v2-ci' EXIT
+          docker run --rm -d --name shoplake-ci -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16.15
+          trap 'docker stop shoplake-ci' EXIT
           for attempt in $(seq 1 30); do
-            docker exec shoplake-v2-ci pg_isready -q -h 127.0.0.1 -U postgres && break
+            docker exec shoplake-ci pg_isready -q -h 127.0.0.1 -U postgres && break
             sleep 1
           done
-          for script in infra/postgres/migrations/V*.sql infra/tests/v2_checkpoint.sql; do
-            docker exec -i shoplake-v2-ci psql -X -U postgres -v ON_ERROR_STOP=1 < "$script"
+          for script in infra/postgres/migrations/V*.sql tests/infra/checkpoint.sql; do
+            docker exec -i shoplake-ci psql -X -U postgres -v ON_ERROR_STOP=1 < "$script"
           done
 
   dashboard:
@@ -62,7 +65,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install ".[dev]" -r dashboard/requirements.txt
       - run: python -m pip check
-      - run: python -m pytest -q tests/unit/test_v2_dashboard_cutover.py tests/unit/test_v2_reports.py
+      - run: python -m pytest -q tests/unit/test_dashboard_cutover.py tests/unit/test_reports.py
 
   images:
     if: github.event_name == 'workflow_dispatch' && inputs.images
@@ -70,9 +73,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -f infra/docker/v2-worker.Dockerfile -t shoplake-v2-worker:0.1.0 .
-      - run: docker run --rm shoplake-v2-worker:0.1.0 --help
+      - run: docker build -f infra/docker/worker.Dockerfile -t shoplake-worker:0.1.0 .
+      - run: docker run --rm shoplake-worker:0.1.0 --help
+      - run: docker run --rm --entrypoint python shoplake-worker:0.1.0 -m benchmarks.scale_acceptance --help
       - run: docker build -f infra/docker/dashboard.Dockerfile -t shoplake-dashboard:2.0.0 .
-      - run: docker build -f infra/docker/v2-airflow.Dockerfile -t shoplake-v2-airflow:2.11.2 .
+      - run: docker build -f infra/docker/airflow.Dockerfile -t shoplake-airflow:2.11.2 .
       - run: |
-          docker run --rm -v "$PWD/infra/scripts/check_v2_dags.py:/tmp/check_v2_dags.py:ro" --entrypoint python shoplake-v2-airflow:2.11.2 /tmp/check_v2_dags.py
+          docker run --rm -v "$PWD/infra/scripts/check_dags.py:/tmp/check_dags.py:ro" --entrypoint python shoplake-airflow:2.11.2 /tmp/check_dags.py

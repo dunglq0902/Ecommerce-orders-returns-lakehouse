@@ -1,7 +1,7 @@
 """Prepare reproducible local configuration and initialize the lab catalog.
 
-Run from any directory with the ingestion Python environment. Secrets are kept
-under infra/.runtime (ignored). Existing .env files are never overwritten.
+Run from any directory with the ingestion Python environment. Credentials are stored
+in infra/.runtime and copied to the root .env only if it does not already exist.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def prepare() -> dict[str, str]:
 
 def render_configuration(values: dict[str, str], warehouse_id: str) -> None:
     host = {
-        "ENVIRONMENT": "dev", "SCHEMA_PREFIX": "v2_lab", "WAREHOUSE_ID": warehouse_id,
+        "ENVIRONMENT": "dev", "SCHEMA_PREFIX": "lab", "WAREHOUSE_ID": warehouse_id,
         "S3_ENDPOINT_URL": "http://127.0.0.1:8333",
         "S3_REGION": "us-east-1", "S3_ACCESS_KEY_ID": values["S3_ACCESS_KEY_ID"],
         "S3_SECRET_ACCESS_KEY": values["S3_SECRET_ACCESS_KEY"],
@@ -85,16 +85,16 @@ def render_configuration(values: dict[str, str], warehouse_id: str) -> None:
         "CATALOG_TOKEN": "", "CATALOG_CREDENTIAL": "",
         "TRINO_HOST": "127.0.0.1", "TRINO_PORT": "8080",
         "TRINO_HTTP_SCHEME": "http", "TRINO_CATALOG": "lakehouse",
-        "TRINO_SCHEMA": "v2_lab_bronze", "TRINO_USER": "shoplake",
+        "TRINO_SCHEMA": "lab_bronze", "TRINO_USER": "shoplake",
         "OPS_POSTGRES_DSN": f"postgresql://shoplake_ops:{quote(values['OPS_PASSWORD'], safe='')}@127.0.0.1:5432/ops",
-        "DBT_TARGET": "dev", "DBT_PROFILES_DIR": "dbt_v2",
+        "DBT_TARGET": "dev", "DBT_PROFILES_DIR": "dbt",
     }
     write_env(RUNTIME / "host.env", host)
     container = host | {
         "S3_ENDPOINT_URL": "http://seaweedfs:8333",
         "CATALOG_URI": "http://lakekeeper:8181/catalog", "TRINO_HOST": "trino",
         "OPS_POSTGRES_DSN": host["OPS_POSTGRES_DSN"].replace("@127.0.0.1:", "@postgres:"),
-        "DBT_PROFILES_DIR": "/app/dbt_v2",
+        "DBT_PROFILES_DIR": "/app/dbt",
     }
     write_env(RUNTIME / "container.env", container)
     properties = {

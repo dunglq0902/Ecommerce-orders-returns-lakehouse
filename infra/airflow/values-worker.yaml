@@ -1,0 +1,18 @@
+images:
+  airflow:
+    repository: shoplake-airflow
+    tag: "2.11.2"
+    pullPolicy: IfNotPresent
+env:
+  - name: SHOPLAKE_WORKER_IMAGE
+    value: "shoplake-worker:0.1.0"
+  - name: SHOPLAKE_DATASET
+    value: "shoplake-tiny"
+  - name: SHOPLAKE_SCHEMA_PREFIX
+    value: "tiny"
+  - name: SHOPLAKE_LANDING_PREFIX
+    value: "s3://raw/landing/shoplake-tiny/"
+  - name: SHOPLAKE_OPS_SECRET
+    value: ""
+  - name: SHOPLAKE_SPOOL_PVC
+    value: ""

@@ -1,11 +1,6 @@
 airflowVersion: "2.11.2"
-defaultAirflowRepository: shoplake-v2-airflow
+defaultAirflowRepository: shoplake-airflow
 defaultAirflowTag: "2.11.2"
-images:
-  airflow:
-    repository: shoplake-v2-airflow
-    tag: "2.11.2"
-    pullPolicy: IfNotPresent
 # The chart's scheduler, webserver and DAG processor share one local-path RWO claim.
 nodeSelector:
   kubernetes.io/hostname: k3d-shoplake-agent-0

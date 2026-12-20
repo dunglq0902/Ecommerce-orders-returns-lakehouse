@@ -1,10 +1,10 @@
 """Sample k3d pod working sets during an acceptance run (not continuous peaks)."""
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import subprocess
 import time
+from datetime import UTC, datetime
+from pathlib import Path
 
 
 def main():
@@ -30,9 +30,10 @@ def main():
                          "cpu_nanocores": p.get("cpu", {}).get("usageNanoCores")}
                         for p in summary["pods"] if p["podRef"]["namespace"] == "shoplake"
                     )
-                sample = {"at": datetime.now(timezone.utc).isoformat(), "pods": pods}
+                sample = {"at": datetime.now(UTC).isoformat(), "pods": pods}
             except Exception as exc:
-                sample = {"at": datetime.now(timezone.utc).isoformat(), "error_type": type(exc).__name__}
+                # Preserve gaps in the time series and continue sampling during outages.
+                sample = {"at": datetime.now(UTC).isoformat(), "error_type": type(exc).__name__}
             target.write(json.dumps(sample) + "\n")
             target.flush()
             time.sleep(15)

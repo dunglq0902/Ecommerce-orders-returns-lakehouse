@@ -5,22 +5,22 @@ application buckets. Airflow history, credentials and live source producers are
 outside this backup. Stop producers first. Output must be a new private folder.
 """
 import argparse
-from hashlib import sha256
 import json
-from pathlib import Path
-import subprocess
 import re
-from datetime import datetime, timezone
+import subprocess
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
 
-from shoplake.config import load_config
-from shoplake.object_store import ObjectStore
-from shoplake.v2_runtime import _writer_lock
 from psycopg import connect
 from psycopg.rows import dict_row
 
+from shoplake.config import load_config
+from shoplake.control import _writer_lock
+from shoplake.object_store import ObjectStore
 
-LATEST_V2 = """SELECT dataset_id, source_checkpoint, manifest_hash
-    FROM shoplake_v2.latest_publications ORDER BY dataset_id"""
+LATEST_PUBLICATIONS = """SELECT dataset_id, source_checkpoint, manifest_hash
+    FROM shoplake.latest_publications ORDER BY dataset_id"""
 
 
 def inventory(store, buckets):
@@ -64,7 +64,7 @@ def backup(config, kubeconfig, output):
 
 
 def capture(config, output, postgres_command):
-    """Capture database dumps and their object dependencies under the V2 writer lock."""
+    """Capture database dumps and their object dependencies under the writer lock."""
     store = ObjectStore(config)
     output.mkdir(parents=True, exist_ok=False)
     buckets = [config.s3_raw_bucket, config.s3_lakehouse_bucket, config.s3_reports_bucket]
@@ -72,12 +72,12 @@ def capture(config, output, postgres_command):
     with connect(config.ops_postgres_dsn.get_secret_value(), row_factory=dict_row) as db:
         warehouse = str(config.warehouse_id)
         _writer_lock(db, warehouse)
-        if db.execute("SELECT 1 FROM shoplake_v2.writer_ownership WHERE warehouse_key = %s", (warehouse,)).fetchone():
+        if db.execute("SELECT 1 FROM shoplake.writer_ownership WHERE warehouse_key = %s", (warehouse,)).fetchone():
             raise ValueError("Recover or stop the active writer before backup")
-        if db.execute("""SELECT 1 FROM shoplake_v2.pipeline_runs
+        if db.execute("""SELECT 1 FROM shoplake.pipeline_runs
             WHERE warehouse_key = %s AND stage <> 'PUBLISHED'""", (warehouse,)).fetchone():
             raise ValueError("Complete the unfinished publication before backup")
-        v2_publications = [list(row.values()) for row in db.execute(LATEST_V2)]
+        publications = [list(row.values()) for row in db.execute(LATEST_PUBLICATIONS)]
         ops_database = db.info.dbname
         before = inventory(store, buckets)
         for name, database in (("catalog", "catalog"), ("ops", ops_database)):
@@ -109,9 +109,9 @@ def capture(config, output, postgres_command):
                           "metadata": response.get("Metadata", {})})
         if inventory(store, buckets) != before:
             raise ValueError("Bucket inventory changed during backup; stop external producers")
-        manifest = {"created_at": datetime.now(timezone.utc).isoformat(), "warehouse_id": str(config.warehouse_id),
+        manifest = {"created_at": datetime.now(UTC).isoformat(), "warehouse_id": str(config.warehouse_id),
                     "scope": "catalog, ops and application buckets; excludes credentials and Airflow history", "files": files}
-        manifest["v2_publications"] = v2_publications
+        manifest["publications"] = publications
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return verify(output)
 
@@ -137,14 +137,14 @@ def restore_drill(folder, kubeconfig, prefix):
                             "--exit-on-error", "--no-owner", "--no-acl", "-d", database],
                            stdin=stream, check=True, capture_output=True)
         restored.append(database)
-    if "v2_publications" in manifest:
+    if "publications" in manifest:
         rows = subprocess.run([*base, "deployment/postgres", "--", "psql", "-U", "postgres", "-d", restored[1],
                                "-v", "ON_ERROR_STOP=1", "-At", "-c",
-                               f"SELECT json_build_array(dataset_id, source_checkpoint, manifest_hash) FROM ({LATEST_V2}) published"],
+                               f"SELECT json_build_array(dataset_id, source_checkpoint, manifest_hash) FROM ({LATEST_PUBLICATIONS}) published"],
                               capture_output=True, text=True, check=True).stdout.splitlines()
-        if [json.loads(row) for row in rows] != manifest["v2_publications"]:
-            raise ValueError("Restored V2 publication checkpoints or hashes differ")
-        result["verified_v2_publications"] = len(rows)
+        if [json.loads(row) for row in rows] != manifest["publications"]:
+            raise ValueError("Restored publication checkpoints or hashes differ")
+        result["verified_publications"] = len(rows)
     return {**result, "restored_databases": restored, "scope": "SQL database restore and all object checksum verification; no service failover"}
 
 
@@ -164,6 +164,7 @@ def main():
         else:
             result = backup(load_config(env_file=args.env_file), args.kubeconfig, args.output)
     except Exception as exc:
+        # The JSON result may be archived. Keep DSNs and object URLs out of it.
         print(json.dumps({"passed": False, "error_type": type(exc).__name__}))
         return 1
     print(json.dumps(result))
